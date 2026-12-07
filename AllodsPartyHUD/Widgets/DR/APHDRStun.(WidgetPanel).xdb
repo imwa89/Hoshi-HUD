@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WidgetPanel>
+    <Name>APHDRStun</Name>
+    <Priority>1</Priority>
+    <BackLayer href="Textures/Stun.(WidgetLayerSimpleTexture).xdb#xpointer(/WidgetLayerSimpleTexture)"/>
+    <Placement>
+        <X><Align>WIDGET_ALIGN_LOW</Align><Pos>0</Pos><Size>14</Size></X>
+        <Y><Align>WIDGET_ALIGN_LOW</Align><Pos>0</Pos><Size>14</Size></Y>
+    </Placement>
+    <Visible>true</Visible>
+    <TransparentInput>true</TransparentInput>
+</WidgetPanel>

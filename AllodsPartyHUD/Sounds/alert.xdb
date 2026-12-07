@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FMODProject>
+<fmodProject href="BKAlert04.bev"/>
+<fmodBanks><Item href="BKAlert04.bsb"/></fmodBanks>
+<eventsInfo><Item><eventName>/BKAlert04/Alert0</eventName><bankNames><Item>BKAlert04.bsb</Item></bankNames></Item></eventsInfo>
+</FMODProject>

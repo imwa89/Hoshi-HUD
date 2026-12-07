@@ -1,0 +1,236 @@
+<?xml version='1.0' encoding='utf-8'?>
+<UIRelatedSounds>
+  <Items>
+    <Item>
+      <name>Ding</name>
+      <resource>
+        <project href="ding.xdb" />
+        <name>BKAlert11/Alert0</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>Alert</name>
+      <resource>
+        <project href="alert.xdb" />
+        <name>BKAlert04/Alert0</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>Magic</name>
+      <resource>
+        <project href="magic.xdb" />
+        <name>BKAlert15/Alert0</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserMeow</name>
+      <resource>
+        <project href="meow.xdb" />
+        <name>sound/sound1</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound1</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound1</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound2</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound2</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound3</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound3</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound4</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound4</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound5</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound5</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound6</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound6</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound7</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound7</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound8</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound8</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound9</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound9</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound10</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound10</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound11</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound11</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound12</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound12</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound13</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound13</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound14</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound14</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound15</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound15</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound16</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound16</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound17</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound17</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound18</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound18</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound19</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound19</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound20</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound20</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound22</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound22</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound23</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound23</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound24</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound24</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound25</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound25</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound26</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound26</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound27</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound27</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound28</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound28</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound29</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound29</name>
+      </resource>
+    </Item>
+    <Item>
+      <name>UserSound30</name>
+      <resource>
+        <project href="APHPartyCues.xdb" />
+        <name>APHPartyCues/sound30</name>
+      </resource>
+    </Item>
+  </Items>
+</UIRelatedSounds>

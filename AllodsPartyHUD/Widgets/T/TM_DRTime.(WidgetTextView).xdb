@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WidgetTextView>
+    <Name>TM_DRTime</Name>
+    <Priority>4</Priority>
+    <TransparentInput>true</TransparentInput>
+    <FormatFileRef href="tex/FmtDRTime.txt" />
+    <TextStyle><ellipsis>false</ellipsis></TextStyle>
+    <Placement>
+        <X><Align>WIDGET_ALIGN_LOW</Align><Pos>0</Pos><Size>22</Size></X>
+        <Y><Align>WIDGET_ALIGN_LOW</Align><Pos>0</Pos><Size>10</Size></Y>
+    </Placement>
+</WidgetTextView>

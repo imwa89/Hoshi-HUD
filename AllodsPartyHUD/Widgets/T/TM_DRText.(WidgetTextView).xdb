@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WidgetTextView>
+    <Name>TM_DRText</Name>
+    <Priority>3</Priority>
+    <TransparentInput>true</TransparentInput>
+    <FormatFileRef href="tex/FmtDRText.txt" />
+    <TextStyle><ellipsis>false</ellipsis></TextStyle>
+    <Placement>
+        <X><Align>WIDGET_ALIGN_LOW</Align><Pos>0</Pos><Size>16</Size></X>
+        <Y><Align>WIDGET_ALIGN_LOW</Align><Pos>0</Pos><Size>10</Size></Y>
+    </Placement>
+</WidgetTextView>

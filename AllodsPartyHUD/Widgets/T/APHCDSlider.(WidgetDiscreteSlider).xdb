@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WidgetDiscreteSlider>
+    <Name>APHCDSlider</Name>
+    <BackLayer href="tex/LEdt.(WidgetLayerTiledTexture).xdb"/>
+    <Placement><X><Size>112</Size></X><Y><Size>17</Size></Y></Placement>
+    <stepsCount>100</stepsCount>
+    <sliderButton href="APHCDThumb.(WidgetButton).xdb"/>
+    <moveArrangement>WIDGETS_ARRANGEMENT_L2R</moveArrangement>
+    <reactionChanged>APH_CD_PRIORITY_CHANGED</reactionChanged>
+</WidgetDiscreteSlider>

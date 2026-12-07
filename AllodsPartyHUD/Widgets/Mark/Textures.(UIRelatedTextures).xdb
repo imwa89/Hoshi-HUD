@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UIRelatedTextures><Items>
+  <Item><name>ClassicTarget</name><textureItem href="ClassicTarget.(UITextureElement).xdb" /></Item>
+  <Item><name>TripleArrows</name><textureItem href="TripleArrows.(UITextureElement).xdb" /></Item>
+  <Item><name>TMEnemy</name><textureItem href="TMEnemy.(UITextureElement).xdb" /></Item>
+  <Item><name>ClassicTargetHighlight</name><textureItem href="ClassicTargetHighlight.(UITextureElement).xdb" /></Item>
+  <Item><name>Empty</name><textureItem href="Empty.(UITextureElement).xdb" /></Item>
+  <Item><name>TripleArrowsM</name><textureItem href="TripleArrowsM.(UITextureElement).xdb" /></Item>
+  <Item><name>APHFocus</name><textureItem href="APHFocus.(UITextureElement).xdb" /></Item>
+  <Item><name>APHAmber</name><textureItem href="APHAmber.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRune</name><textureItem href="APHRune.(UITextureElement).xdb" /></Item>
+  <Item><name>APHCoral</name><textureItem href="APHCoral.(UITextureElement).xdb" /></Item>
+  <Item><name>APHShield</name><textureItem href="APHShield.(UITextureElement).xdb" /></Item>
+  <Item><name>APHIce</name><textureItem href="APHIce.(UITextureElement).xdb" /></Item>
+  <Item><name>APHFire</name><textureItem href="APHFire.(UITextureElement).xdb" /></Item>
+  <Item><name>APHGold</name><textureItem href="APHGold.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRush</name><textureItem href="APHRush.(UITextureElement).xdb" /></Item>
+  <Item><name>APHNeon</name><textureItem href="APHNeon.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidStar</name><textureItem href="APHRaidStar.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidCircle</name><textureItem href="APHRaidCircle.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidDiamond</name><textureItem href="APHRaidDiamond.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidTriangle</name><textureItem href="APHRaidTriangle.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidMoon</name><textureItem href="APHRaidMoon.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidSquare</name><textureItem href="APHRaidSquare.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidCross</name><textureItem href="APHRaidCross.(UITextureElement).xdb" /></Item>
+  <Item><name>APHRaidSkull</name><textureItem href="APHRaidSkull.(UITextureElement).xdb" /></Item>
+</Items></UIRelatedTextures>

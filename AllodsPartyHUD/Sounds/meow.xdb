@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FMODProject>
+<fmodProject href="untitled.bev"/>
+<fmodBanks><Item href="untitled.bsb"/></fmodBanks>
+<eventsInfo><Item><eventName>/sound/sound1</eventName><bankNames><Item>untitled.bsb</Item></bankNames></Item></eventsInfo>
+</FMODProject>
