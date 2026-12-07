@@ -5419,8 +5419,8 @@ function HUD.buildAction(action)
     end
     if not selected then return "Сначала сохрани билд." end
     if action=="Apply" then
-        local pending={}
-        local remaining={}
+        local base,pending,connected,remaining={},{},{},{}
+        local function coordinate(row,col) return row..":"..col end
         for key in pairs(selected.cells) do
             if HUD.savedBuildRank(selected,key)>0 then remaining[key]=true end
         end
@@ -5430,31 +5430,48 @@ function HUD.buildAction(action)
             local rank=field<0 and (t.currentRank or 0) or (t.isLearned and 1 or 0)
             local wanted=HUD.savedBuildRank(selected,key)
             if rank>wanted then conflict=true end
-            if wanted>rank then pending[#pending+1]={field,row,col,wanted-rank} end
+            if field>=0 then
+                connected[field]=connected[field] or {}
+                if rank>0 then connected[field][coordinate(row,col)]=true end
+            end
+            if wanted>rank then
+                local cell={field=field,row=row,col=col,count=wanted-rank}
+                local list=field<0 and base or pending
+                list[#list+1]=cell
+            end
         end)
-        if conflict or next(remaining) then return "Распределение несовместимо. Проверь дерево и сбрось таланты при необходимости." end
-        if #pending==0 then return "Этот билд уже установлен." end
-        local ok=pcall(function()
+        if conflict or next(remaining) then return "Распределение отличается. Открой чистый билд или сбрось таланты перед установкой." end
+        if #base==0 and #pending==0 then return "Этот билд уже установлен." end
+        local ok,err=pcall(function()
+            -- Queue base ranks in tree order. Availability can reflect only committed ranks.
+            for _,cell in ipairs(base) do
+                for rank=1,cell.count do avatar.StoreBaseTalent(cell.row,cell.col) end
+            end
+            -- Walk from learned rubies across nodes already queued in this batch.
             while #pending>0 do
-                local progress=false
-                for i=#pending,1,-1 do
-                    local cell=pending[i]
-                    local field,row,col=cell[1],cell[2],cell[3]
-                    local allowed
-                    if field<0 then allowed=avatar.CanUpdateBaseTalent(row,col)
-                    else allowed=avatar.CanUpdateFieldTalent(field,row,col) end
-                    if allowed then
-                        if field<0 then avatar.StoreBaseTalent(row,col) else avatar.StoreFieldTalent(field,row,col) end
-                        cell[4]=cell[4]-1
-                        if cell[4]==0 then table.remove(pending,i) end
-                        progress=true
+                local blocked={}
+                for _,cell in ipairs(pending) do
+                    local field,row,col=cell.field,cell.row,cell.col
+                    local learned=connected[field]
+                    if learned[coordinate(row-1,col)] or learned[coordinate(row+1,col)]
+                        or learned[coordinate(row,col-1)] or learned[coordinate(row,col+1)]
+                        or avatar.CanUpdateFieldTalent(field,row,col) then
+                        avatar.StoreFieldTalent(field,row,col)
+                        learned[coordinate(row,col)]=true
+                    else
+                        blocked[#blocked+1]=cell
                     end
                 end
-                if not progress then error("unavailable") end
+                if #blocked==#pending then error("No path to saved ruby in field "..(blocked[1].field+1)) end
+                pending=blocked
             end
             avatar.ApplyStoredTalents()
         end)
-        if not ok then avatar.ClearStoredTalents();return "Не удалось распределить очки. Проверь доступные таланты и вехи." end
+        if not ok then
+            safeCall(avatar.ClearStoredTalents)
+            safeCall(function() common.LogInfo(common.GetAddonName(),"APH build: "..tostring(err)) end)
+            return "Не удалось подготовить билд. Подробности в mods.txt."
+        end
         return "Распределение отправлено игре."
     end
 end
