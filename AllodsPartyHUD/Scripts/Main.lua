@@ -394,6 +394,7 @@ local DEFAULT = {
     enemyAlertDispellable=true,viewAllyAlertDispellable=true,mobAlertDispellable=true,
     autoAcceptEnabled=false, autoAcceptTypes={}, autoAcceptTrusted="", acceptPrefs={},
     screenPreciseNames=false, screenResetMap=false, screenContainers=1, screenFormCount=3, screenEnabled=false, screenForms={}, screenBuffRules={},
+    noticeEnabled=false, noticeRules={}, noticeSize=45, noticeTime=5, noticeSound=0,
     soundRules = {},
     trackedBuffs = {}, trackedDebuffs = {}, enemyTrackedBuffs = {}, enemyTrackedDebuffs = {}, viewAllyTrackedBuffs = {}, viewAllyTrackedDebuffs = {}, mobTrackedBuffs = {}, mobTrackedDebuffs = {}, effectCatalog = {}, encyclopediaEntries = {}, catalogIconSources={}, effectAudiences = {enemy={},viewally={},mob={},spectator={}}, overviewEffectSides={}, effectAddKind = "buff",
     -- Each tracked effect has its own screen side (left/right).
@@ -1837,6 +1838,11 @@ local function arrangeRaidMembers(members)
     end
     return result
 end
+-- Raid events may arrive before the character's unit is loaded, or after it left.
+-- A protected unit.* call on a non-unit still increments the client's error counter.
+function HUD.loadedUnit(id)
+    return id and safeCall(object.IsExist,id) and safeCall(object.IsUnit,id)
+end
 local function syncRoster()
     local fresh = roster()
     local new, known={},{ }
@@ -1844,11 +1850,12 @@ local function syncRoster()
         local m=fresh[i]
         if m and (m.id or HUD.isRaid) then
             local name=clean(m.name)
-            local classInfo=m.id and safeCall(unit.GetClass,m.id)
+            local liveId=HUD.loadedUnit(m.id) and m.id or nil
+            local classInfo=liveId and safeCall(unit.GetClass,liveId)
             local cls = str((classInfo and classInfo.className) or m.className or "UNKNOWN")
-            local member={id=m.id,name=name,className=cls,raidGroupIndex=m.raidGroupIndex or 1}
+            local member={id=liveId,name=name,className=cls,raidGroupIndex=m.raidGroupIndex or 1}
             new[#new+1]=member
-            if m.id then known[m.id]=member end
+            if liveId then known[liveId]=member end
         end
     end
     HUD.roster=arrangeRaidMembers(new); HUD.byId=known
@@ -1865,7 +1872,9 @@ local function syncRoster()
         for id in pairs(HUD.personalSubscribed) do
             if not known[id] then
                 for _,eventName in ipairs(events) do
-                    pcall(common.DisablePersonalEvent,eventName,id)
+                    if eventName=="EVENT_OBJECT_HEALTH_CHANGED" or not (HUD.noticeUnits and HUD.noticeUnits[id]) then
+                        pcall(common.DisablePersonalEvent,eventName,id)
+                    end
                 end
                 HUD.personalSubscribed[id]=nil
             end
@@ -1873,7 +1882,9 @@ local function syncRoster()
         for id in pairs(known) do
             if not HUD.personalSubscribed[id] then
                 for _,eventName in ipairs(events) do
-                    pcall(common.EnablePersonalEvent,eventName,id)
+                    if eventName=="EVENT_OBJECT_HEALTH_CHANGED" or not (HUD.noticeUnits and HUD.noticeUnits[id]) then
+                        pcall(common.EnablePersonalEvent,eventName,id)
+                    end
                 end
                 HUD.personalSubscribed[id]=true
             end
@@ -2175,15 +2186,14 @@ renderEnemyRoster=function()
         local visibleUnits=safeCall(avatar.GetUnitList)
         if type(visibleUnits)=="table" then
             for _,id in pairs(visibleUnits) do
-                if id and not seen[id] and safeCall(object.IsExist,id) then
+                if id and not seen[id] and HUD.loadedUnit(id) then
                     seen[id]=true
                     local isPlayer=safeCall(unit.IsPlayer,id)==true
                     local isPet=safeCall(unit.IsPet,id)==true
                     local hostile=safeCall(object.IsEnemy,id)==true
-                    local isUnit=isPlayer or safeCall(object.IsUnit,id)==true
                     local include=(mode=="enemy" and isPlayer and hostile)
                         or (mode=="ally" and isPlayer and not hostile and id~=safeCall(avatar.GetId))
-                        or (mode=="mob" and isUnit and not isPlayer)
+                        or (mode=="mob" and not isPlayer)
                         or (mode=="spectator" and isPlayer)
                     -- Pets can be hidden independently of mobs/players.
                     -- Do not change target or raid membership when hiding them.
@@ -2782,6 +2792,7 @@ function HUD.manualMarkStyle(key)
     return key=="class" and manualClassStyle or MARK_STYLES[key]
 end
 function HUD.manualClassTexture(id)
+    if not HUD.loadedUnit(id) then return end
     local class=safeCall(unit.GetClass,id)
     local key=str(type(class)=="table" and class.className or class):upper()
     return classTextures[key]
@@ -2900,13 +2911,12 @@ local function refreshTargetMark()
         HUD.markInfo="Цель не выбрана"
         return
     end
-    local isPlayer=safeCall(unit.IsPlayer,id)==true
     if not safeCall(object.IsExist,id) then
         removeTargetMark()
         HUD.markInfo="Цель отсутствует в загруженных объектах (object.IsExist=false)"
         return
     end
-    if not isPlayer and not safeCall(object.IsUnit,id) then
+    if not safeCall(object.IsUnit,id) then
         removeTargetMark()
         HUD.markInfo="Выбранный объект не определён как игровое существо"
         return
@@ -2919,6 +2929,7 @@ local function refreshTargetMark()
         HUD.markError=nil
     end
     local category=classifyTargetKind(id)
+    local isPlayer=category=="enemy" or category=="ally"
     local prof=markProfileFor(id)
     if not prof then removeTargetMark();return end
     local enemy=safeCall(object.IsEnemy,id)==true
@@ -3655,6 +3666,7 @@ local function onFlashTimerStep(p)
     if p.effectType and ET_FADE and p.effectType~=ET_FADE then return end
     HUD.flashTicks=HUD.flashTicks+1
     HUD.clockMs=HUD.clockMs+100
+    if #HUD.noticeQueue>0 then HUD.expireNotices() end
     if settings.screenEnabled then
         if HUD.screenDirty then HUD.drawScreenBuffs()
         else
@@ -3836,12 +3848,14 @@ local function trackSelected(caster, selectedName, spellId, overrideIcon)
     if not caster or not selectedName then return end
     local member=HUD.byId[caster]
     local scope
-    if safeCall(unit.IsPlayer,caster)==true or member then
-        scope=safeCall(object.IsEnemy,caster)==true and "enemy" or "viewally"
-    elseif safeCall(unit.IsPet,caster)==true or safeCall(object.IsUnit,caster)==true then
-        scope="mob"
-    else
+    if member then
+        scope="viewally"
+    elseif not HUD.loadedUnit(caster) then
         return
+    elseif safeCall(object.IsPlayer or unit.IsPlayer,caster)==true then
+        scope=safeCall(object.IsEnemy,caster)==true and "enemy" or "viewally"
+    else
+        scope="mob"
     end
     local normalized=HUD.Encyclopedia.NormalizeName(selectedName)
     if not normalized then return end
@@ -3962,6 +3976,85 @@ HUD.screenCooldowns={}
 function HUD.screenForm(i)
     return settings.screenForms["form"..i] or {size=40,gap=4,columns=6}
 end
+-- Legacy assignment sections can predate panel layout data and rule ordering.
+do
+    local unordered,order={},0
+    local stored=userMods.GetGlobalConfigSection(common.GetAddonName()) or {}
+    -- Materialize the original default panels once, before advancing any IDs.
+    for id=1,math.min(settings.screenFormCount,DEFAULT.screenFormCount) do
+        settings.screenForms["form"..id]=HUD.screenForm(id)
+    end
+    for key,form in pairs(settings.screenForms) do
+        if type(key)=="string" and key:match("^form%d+$") and type(form)=="table" and not form.deleted then
+            form.size=math.max(1,tonumber(form.size) or 40)
+            form.gap=tonumber(form.gap) or 4
+            form.columns=math.max(1,math.floor(tonumber(form.columns) or 6))
+            form.container=tonumber(form.container) or 1
+        end
+    end
+    for key,rule in pairs(settings.screenBuffRules) do
+        rule.order=tonumber(rule.order)
+        if rule.order then order=math.max(order,rule.order) else unordered[#unordered+1]=key end
+        local id=tonumber(rule.form)
+        if id and id>=1 and id==math.floor(id) then
+            rule.form=id
+            if id>settings.screenFormCount and not settings.screenForms["form"..id] then
+                -- Only old saves without a layout can recover the panel by its rule.
+                -- With an explicit layout, reserve stale IDs so new panels start empty.
+                if stored.screenFormCount==nil and settings.screenContainers>0 then
+                    settings.screenForms["form"..id]=HUD.screenForm(id)
+                else
+                    settings.screenForms["form"..id]={deleted=true}
+                end
+            end
+        end
+    end
+    table.sort(unordered,function(a,b) return tostring(a)<tostring(b) end)
+    for i,key in ipairs(unordered) do settings.screenBuffRules[key].order=order+i end
+end
+-- Container numbers are presentation order. Form IDs must stay stable: rules,
+-- live widgets and drag positions all refer to the same form number.
+function HUD.reindexScreenTree(removedContainer)
+    local forms=settings.screenForms
+    local numbers,count={},0
+    for c=1,settings.screenContainers do
+        if c~=removedContainer and not forms["removed"..c] then
+            count=count+1
+            numbers[c]=count
+        end
+        forms["removed"..c]=nil
+    end
+    settings.screenContainers=count
+    HUD.screenContainer=numbers[HUD.screenContainer]
+    HUD.screenPanelNumbers={}
+    HUD.screenPanelIds={}
+    -- IDs may be sparse. Only visit active panels during combat.
+    for key,form in pairs(forms) do
+        local id=type(key)=="string" and tonumber(key:match("^form(%d+)$"))
+        if id and id>0 and type(form)=="table" then
+            if not form.deleted then
+                settings.screenFormCount=math.max(settings.screenFormCount,id)
+                local c=numbers[form.container or 1]
+                if c then
+                    form.container=c
+                    HUD.screenPanelIds[#HUD.screenPanelIds+1]=id
+                else
+                    forms[key]={deleted=true}
+                end
+            end
+        end
+    end
+    table.sort(HUD.screenPanelIds)
+    for n,id in ipairs(HUD.screenPanelIds) do HUD.screenPanelNumbers[id]=n end
+    for id,frame in pairs(HUD.screenFrames) do
+        if not HUD.screenPanelNumbers[id] then
+            frame.activeCount=0
+            frame.root:Show(false)
+            DnD.Enable(frame.grip,false)
+        end
+    end
+end
+HUD.reindexScreenTree()
 function HUD.animateScreenSlot(slot)
     local rule=slot.rule
     if not rule then return end
@@ -3997,7 +4090,7 @@ function HUD.drawScreenBuffs()
         return
     end
     local lists={}
-    for i=1,settings.screenFormCount do lists[i]={} end
+    for _,id in ipairs(HUD.screenPanelIds) do lists[id]={} end
     local snapshots={}
     local preview=HUD.screenArrange and HUD.page=="ScreenBuffs" and HUD.settingsFrame and HUD.settingsFrame:IsVisibleEx()
     local own,target=safeCall(avatar.GetId),safeCall(avatar.GetTarget)
@@ -4023,7 +4116,9 @@ function HUD.drawScreenBuffs()
         local id,effect,latest
         local function scan(owner)
             if not owner or (filters.Self and owner~=own) or (filters.TargetUnit and owner~=target) then return end
-            if not snapshots[owner] then snapshots[owner]=getEffects(owner,settings.screenPreciseNames) end
+            if not snapshots[owner] then
+                snapshots[owner]=HUD.loadedUnit(owner) and getEffects(owner,settings.screenPreciseNames) or {}
+            end
             local function match(e)
                 if not e then return end
                 local o=inspect(owner,e)
@@ -4040,7 +4135,8 @@ function HUD.drawScreenBuffs()
             end
             if filters.Named then match(snapshots[owner][name]) else for _,e in pairs(snapshots[owner]) do match(e) end end
         end
-        if rule.enabled~=false then
+        local active=lists[rule.form] and rule.enabled~=false
+        if active then
             if filters.Self then scan(own) elseif filters.TargetUnit then scan(target)
             else
                 visible=visible or safeCall(avatar.GetUnitList) or {}
@@ -4049,7 +4145,7 @@ function HUD.drawScreenBuffs()
             end
         end
         local cd=HUD.screenCooldowns[key]
-        if rule.enabled==false or not filters.Recovery or not rule.cooldown or rule.cooldown<=0 then
+        if not active or not filters.Recovery or not rule.cooldown or rule.cooldown<=0 then
             HUD.screenCooldowns[key]=nil
         elseif effect then
             if not cd or cd.owner~=id or cd.buffId~=effect.buffId or not cd.present then
@@ -4063,17 +4159,18 @@ function HUD.drawScreenBuffs()
         else
             HUD.screenCooldowns[key]=nil
         end
-        if rule.enabled~=false and (effect or preview) then
+        if active and (effect or preview) then
             table.insert(lists[rule.form],{name=effect and effect.name or name,owner=id,rule=rule,effect=effect or {texture=HUD.catalogTexture({name=name}),stacks=2,remainingMs=9000}})
         end
     end
     HUD.screenSeen=seen
-    for i,list in ipairs(lists) do
+    for _,i in ipairs(HUD.screenPanelIds) do
+        local list=lists[i]
         local frame=HUD.screenFrames[i]
-        if not HUD.screenForm(i).deleted and (#list>0 or preview) then
+        if #list>0 or preview then
             if not frame then
                 local root=panel(mainForm,"hud_ScreenForm"..i,350,180+((i-1)%6)*82,1,1,{r=0,g=0,b=0,a=0},"PnlSolidNC")
-                local grip=button(root,"hud_ScreenGrip"..i,"Форма "..i,0,0,100,24)
+                local grip=button(root,"hud_ScreenGrip"..i,"",0,0,100,24)
                 DnD.Init(root,grip,true,false)
                 frame={root=root,grip=grip,slots={}}
                 HUD.screenFrames[i]=frame
@@ -4089,7 +4186,7 @@ function HUD.drawScreenBuffs()
             local h=math.max(1,top+math.ceil(#list/f.columns)*strideY)
             local vertical=(f.direction or 1)>=3
             if vertical then w=math.max(preview and 100 or 1,math.ceil(#list/f.columns)*stride);h=math.max(1,top+math.min(#list,f.columns)*strideY) end
-            setBtn(frame.grip,f.name or ("Форма "..i))
+            setBtn(frame.grip,f.name or ("Панель "..HUD.screenPanelNumbers[i]))
             local place=frame.root:GetPlacementPlain()
             if place.sizeX~=w or place.sizeY~=h then place.sizeX=w;place.sizeY=h;frame.root:SetPlacementPlain(place) end
             frame.root:Show(f.enabled~=false or preview==true)
@@ -4249,7 +4346,7 @@ function HUD.updateMinimapAllies()
         if map and placement.sizeX>0 and placement.sizeY>0 then
             for _,member in ipairs(roster()) do
                 local id=member.id
-                local point=id and id~=own and safeCall(object.GetPos,id)
+                local point=id and id~=own and HUD.loadedUnit(id) and safeCall(object.GetPos,id)
                 local geo=point and safeCall(cartographer.GetObjectGeodata,id,map)
                 if geo and geo.width>0 and geo.height>0 then
                     local x=(point.posX-geo.x)/geo.width
@@ -4288,8 +4385,8 @@ HUD.itemOverlayFields={
     {key="time",text="Оставшееся время"},{key="upgrade",text="Процент улучшения"},
     {key="set",text="Набор Драконьего Облика"}
 }
-function HUD.itemOverlayChild(parent,name)
-    return parent and safeCall(function() return parent:GetChildUnchecked(name,false) end)
+function HUD.itemOverlayChild(parent,name,recursive)
+    return parent and safeCall(function() return parent:GetChildUnchecked(name,recursive or false) end)
 end
 function HUD.itemOverlayForm(addon,name)
     local form=safeCall(function() return common.GetAddonMainForm(addon) end)
@@ -4300,8 +4397,9 @@ end
 function HUD.watchItemOverlayWindow(window)
     if not window then return end
     local watched=HUD.itemOverlayWindows
-    if not watched[window] and safeCall(function() window:SetOnShowNotification(true);return true end) then
-        watched[window]=true
+    local key=window:GetInstanceId()
+    if key and not watched[key] and safeCall(function() window:SetOnShowNotification(true);return true end) then
+        watched[key]=window
     end
 end
 function HUD.itemOverlaySetName(id)
@@ -4376,15 +4474,17 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
     end
     if not next(values) then return end
     local rows=HUD.itemOverlaySlots
-    local row=rows[slot]
-    if not row then
+    local key=slot:GetInstanceId()
+    if not key then return end
+    local row=rows[key]
+    if not row or not row.root:IsValid() then
         HUD.itemOverlaySerial=(HUD.itemOverlaySerial or 0)+1
         local name="hud_ItemOverlay"..HUD.itemOverlaySerial
         -- The native slot has a protected owner. Build the tree under our form first.
         local root=panel(mainForm,name,0,0,1,1,{r=0,g=0,b=0,a=0})
         root:SetTransparentInput(true)
         root:SetPriority(20)
-        row={root=root,values={}}
+        row={root=root,slot=slot,values={}}
         for _,field in ipairs(HUD.itemOverlayFields) do
             if field.key~="binding" then
                 local template=(field.key=="level" or field.key=="time" or field.key=="upgrade") and "TM_TxtR" or "TM_TxtL"
@@ -4394,13 +4494,16 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
             end
         end
         local outline={r=.08,g=.04,b=.05,a=1}
-        row.binding=panel(root,name.."Lock",3,16,11,12,{r=0,g=0,b=0,a=0})
-        local shackle=panel(row.binding,name.."Shackle",2,0,7,7,outline)
-        local arch=panel(shackle,name.."ShackleLight",1,1,5,5,{r=.92,g=.87,b=.78,a=1})
-        local hole=panel(arch,name.."ShackleHole",1,2,3,3,outline)
-        local shell=panel(row.binding,name.."LockShell",0,5,11,7,outline)
-        row.lockFill=panel(shell,name.."LockFill",1,1,9,5,{r=1,g=1,b=1,a=1})
-        local keyhole=panel(row.lockFill,name.."Keyhole",4,1,1,3,outline)
+        row.level:SetFormat('<html fontname="AllodsFantasy" fontsize="14" color="0xffffffff" alignx="right" shadow="0" outline="1"><r name="value"/></html>')
+        if row.level.SetFade then row.level:SetFade(.85) end
+        row.upgrade:SetFormat('<html fontname="AllodsFantasy" fontsize="14" color="0xffffe778" alignx="left" shadow="0" outline="2"><r name="value"/></html>')
+        row.binding=panel(root,name.."Lock",2,0,14,16,{r=0,g=0,b=0,a=0})
+        local shackle=panel(row.binding,name.."Shackle",2,0,10,9,outline)
+        local arch=panel(shackle,name.."ShackleLight",1,1,8,7,{r=.92,g=.87,b=.78,a=1})
+        local hole=panel(arch,name.."ShackleHole",2,2,4,5,outline)
+        local shell=panel(row.binding,name.."LockShell",0,7,14,9,outline)
+        row.lockFill=panel(shell,name.."LockFill",1,1,12,7,{r=1,g=1,b=1,a=1})
+        local keyhole=panel(row.lockFill,name.."Keyhole",5,1,2,5,outline)
         for _,widget in ipairs({row.binding,shackle,arch,hole,shell,row.lockFill,keyhole}) do
             widget:SetTransparentInput(true)
         end
@@ -4408,29 +4511,26 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
             root:DestroyWidget()
             return
         end
-        rows[slot]=row
+        rows[key]=row
     end
-    seen[slot]=true
-    local placement=slot:GetPlacementPlain()
-    local width,height=math.max(24,placement.sizeX or 40),math.max(24,placement.sizeY or 40)
-    local layout=table.concat({width,height,equipment and 1 or 0,values.binding and 1 or 0,
-        values.upgrade and 1 or 0,values.set and 1 or 0},":")
-    if row.layout~=layout then
-        row.layout=layout
+    seen[key]=true
+    -- Inspection cells can be auto-sized. The resource placement may say 0x0.
+    local placement=safeCall(function() return slot:GetSmartPlacementPlain() end)
+        or slot:GetPlacementPlain()
+    local width,height=placement.sizeX or 0,placement.sizeY or 0
+    if width<=0 then width=40 end
+    if height<=0 then height=40 end
+    width,height=math.max(24,width),math.max(24,height)
+    local both=values.upgrade and values.set and true or false
+    if row.width~=width or row.height~=height or row.both~=both then
+        row.width,row.height,row.both=width,height,both
         pos(row.root,0,0,width,height)
-        pos(row.level,10,0,width-12,16)
-        pos(row.time,10,0,width-12,16)
-        pos(row.binding,3,math.max(11,math.floor(height/2)-5),11,12)
-        if equipment then
-            local both=values.upgrade and values.set
-            pos(row.set,2,height-(both and 31 or 17),width-4,17)
-            pos(row.upgrade,2,height-17,width-4,17)
-        else
-            local middle=math.max(12,height-29)
-            pos(row.set,values.binding and 14 or 2,values.upgrade and height-15 or middle,
-                values.upgrade and width-18 or width-(values.binding and 16 or 4),15)
-            pos(row.upgrade,values.binding and 13 or 1,middle,width-(values.binding and 15 or 3),16)
-        end
+        pos(row.level,2,1,width-4,16)
+        pos(row.time,2,1,width-4,17)
+        pos(row.binding,2,math.floor((height-16)/2),14,16)
+        pos(row.set,2,height-16,width-4,14)
+        -- Keep the set at the bottom when an item also supplies a percentage.
+        pos(row.upgrade,2,math.max(0,height-18-(both and 14 or 0)),width-4,16)
     end
     for _,field in ipairs(HUD.itemOverlayFields) do
         local value=values[field.key]
@@ -4439,14 +4539,13 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
         if field.key=="time" and value and values.timeUrgent~=row.values.timeUrgent then
             colorChanged=true
             local color=values.timeUrgent and "0xffff5555" or "0xffffffff"
-            row.time:SetFormat('<html fontname="AllodsWest" fontsize="13" color="'..color..
-                '" aligny="middle" alignx="right" shadow="1" outline="1"><r name="value"/></html>')
+            row.time:SetFormat('<html fontname="AllodsFantasy" fontsize="15" color="'..color..
+                '" alignx="right" shadow="0" outline="2"><r name="value"/></html>')
         elseif field.key=="set" and value and (values.setColor or "0xffffffff")~=row.setColor then
             colorChanged=true
-            local color=values.setColor or "0xffffffff"
-            row.setColor=color
-            row.set:SetFormat('<html fontname="AllodsWest" fontsize="13" color="'..color..
-                '" aligny="middle" alignx="left" shadow="1" outline="2"><r name="value"/></html>')
+            row.setColor=values.setColor or "0xffffffff"
+            row.set:SetFormat('<html fontname="AllodsFantasy" fontsize="12" color="'..row.setColor..
+                '" alignx="left" shadow="0" outline="1"><r name="value"/></html>')
         end
         if not row.painted or colorChanged or value~=previous and (field.key~="binding" or not value or not previous
             or value.r~=previous.r or value.g~=previous.g or value.b~=previous.b) then
@@ -4459,49 +4558,207 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
     end
     row.values=values
     row.painted=true
-    if not row.visible then
+    if not row.visible or not row.root:IsVisibleEx() then
         row.root:Show(true)
         row.visible=true
     end
+    return values
+end
+function HUD.ritualContainer(preset)
+    if preset==nil then return ITEM_CONT_EQUIPMENT_RITUAL end
+    if preset==DUMMY_TYPE_SECONDARY then return ITEM_CONT_EQUIPMENT_RITUAL_1 end
+    if preset==DUMMY_TYPE_TERTIARY then return ITEM_CONT_EQUIPMENT_RITUAL_2 end
+    if preset==DUMMY_TYPE_QUATERNARY then return ITEM_CONT_EQUIPMENT_RITUAL_3 end
+    return ITEM_CONT_EQUIPMENT_RITUAL
+end
+-- Complete a private snapshot before counting sets. A preset can be available
+-- through individual slots even while its bulk list is empty.
+function HUD.itemOverlayEquipment(slots,container,player)
+    local source
+    if player then source=safeCall(unit.GetEquipmentItemIds,player,container)
+    else source=safeCall(containerLib.GetItems,container) end
+    local inventory,visible={},{}
+    for index,id in pairs(source or {}) do
+        if id then inventory[index]=id end
+    end
+    for slot,index in pairs(slots) do
+        local id=inventory[index]
+        if not id then
+            if player then id=safeCall(unit.GetEquipmentItemId,player,index,container)
+            else id=safeCall(containerLib.GetItem,container,index) end
+        end
+        if id then
+            inventory[index]=id
+            visible[slot]=id
+        end
+    end
+    -- Never mix the generic ritual set with a partially loaded preset.
+    if not next(inventory) and container~=ITEM_CONT_EQUIPMENT and container~=ITEM_CONT_EQUIPMENT_RITUAL then
+        return HUD.itemOverlayEquipment(slots,ITEM_CONT_EQUIPMENT_RITUAL,player)
+    end
+    return visible,inventory
 end
 function HUD.paintInspectedItemOverlays(seen)
     local child=HUD.itemOverlayChild
-    local window=HUD.itemOverlayForm("InspectCharacter","MainPanel")
-    local primary=child(window,"Primary")
-    local equipment=child(primary,"EquipmentPanel")
-    if not equipment or not safeCall(avatar.IsInspectAllowed) then return end
+    local window=HUD.itemOverlayForm("InspectCharacter","MainPanel") or HUD.itemOverlayForm("InspectCharacter","Primary")
+    if not window then return "" end
+    if not safeCall(avatar.IsInspectAllowed) then return "В этом режиме игра запрещает аддонам осмотр." end
     local info=safeCall(avatar.GetInspectInfo)
     local player=info and info.playerId
-    if not player then return end
-
-    local variantButton=child(child(primary,"RitualPanel"),"Base")
+    if not player and safeCall(avatar.IsTargetInspected) then player=safeCall(avatar.GetTarget) end
+    if not player or not safeCall(object.IsExist,player) then return "Ожидание данных осмотра..." end
+    local primary=child(window,"Primary",true) or window
+    local equipment=child(primary,"EquipmentPanel",true) or child(window,"EquipmentPanel",true)
+    if not equipment then return "Панель экипировки для осмотра не найдена." end
+    local ritual=child(primary,"RitualPanel",true) or child(window,"RitualPanel",true)
+    local variantButton=child(ritual,"Base",true) or child(ritual,"RitualButton",true)
+        or child(window,"ToggleRitualButton",true) or child(window,"RitualButton",true)
+        or child(equipment,"Base") or child(primary,"Base")
     local variant=variantButton and safeCall(function() return variantButton:GetVariant() end)
     local showingRitual=variant~=nil and variant~=0
     local container=ITEM_CONT_EQUIPMENT
     if showingRitual then
-        local presets={ITEM_CONT_EQUIPMENT_RITUAL_1,ITEM_CONT_EQUIPMENT_RITUAL_2,ITEM_CONT_EQUIPMENT_RITUAL_3}
-        local preset=safeCall(unit.GetRitualActivePreset,player)
-        container=preset and presets[preset]
-        if not container then return end
+        container=HUD.ritualContainer(safeCall(unit.GetRitualActivePreset,player))
     end
-    local inventory=safeCall(unit.GetEquipmentItemIds,player,container)
-    if not inventory then return end
-    local sets=showingRitual and HUD.itemOverlaySetCounts(inventory)
     local slots={DRESS_SLOT_HELM,DRESS_SLOT_MANTLE,DRESS_SLOT_CLOAK,DRESS_SLOT_ARMOR,DRESS_SLOT_GLOVES,
         DRESS_SLOT_BELT,DRESS_SLOT_PANTS,DRESS_SLOT_BOOTS,DRESS_SLOT_EARRING2,DRESS_SLOT_EARRING1,
         DRESS_SLOT_NECKLACE,DRESS_SLOT_TABARD,DRESS_SLOT_SHIRT,DRESS_SLOT_BRACERS,DRESS_SLOT_RING1,
         DRESS_SLOT_RING2,DRESS_SLOT_MAINHAND,DRESS_SLOT_RANGED,DRESS_SLOT_OFFHAND,DRESS_SLOT_AMMO,
         DRESS_SLOT_DEATHINSURANCE,DRESS_SLOT_TRINKET,DRESS_SLOT_POWEREDLSWEAPON,
         DRESS_SLOT_ARTIFACT1,DRESS_SLOT_ARTIFACT2,DRESS_SLOT_ARTIFACT3}
+    local cells={}
     for i=1,26 do
         local index=slots[i]
         if index~=nil and (not showingRitual or i<20 and i~=12 or i==22) then
-            local item=inventory[index]
-            if item then
-                local slot=child(equipment,("EquipmentSlot%02d"):format(i))
-                HUD.paintItemOverlay(slot,item,seen,true,sets)
+            local slot=child(equipment,("EquipmentSlot%02d"):format(i),true)
+            if slot and slot:IsVisibleEx() then cells[slot]=index end
+        end
+    end
+    local visible,inventory=HUD.itemOverlayEquipment(cells,container,player)
+    if not next(visible) then return "Игра пока не передала экипировку для осмотра." end
+    local sets=showingRitual and HUD.itemOverlaySetCounts(inventory)
+    local upgrades,bonuses=0,0
+    for slot,id in pairs(visible) do
+        local values=HUD.paintItemOverlay(slot,id,seen,true,sets)
+        if values and values.upgrade then upgrades=upgrades+1 end
+        if values and values.set then bonuses=bonuses+1 end
+    end
+    if showingRitual then
+        if not settings.itemOverlayHidden.set then return "Осмотр ДО. Предметов с набором: "..bonuses end
+    elseif not settings.itemOverlayHidden.upgrade then
+        return "Осмотр экипировки. Предметов с процентом: "..upgrades
+    end
+    return ""
+end
+-- Native windows can rebuild or reuse cells while switching pages.
+function HUD.paintBankItems(bank,seen)
+    local child=HUD.itemOverlayChild
+    local container=bank:GetName()=="DepositeBoxContainer" and bank or child(bank,"DepositeBoxContainer",true) or child(bank,"Container",true) or bank
+    if not container then return end
+    local inventory=safeCall(containerLib.GetItems,ITEM_CONT_DEPOSITE) or {}
+    local count=safeCall(function() return container:GetElementCount() end) or 0
+    local plates={}
+    local function collect(parent)
+        for _,w in ipairs(safeCall(function() return parent:GetNamedChildren() end) or {}) do
+            local n=tonumber(w:GetName():match("Plate(%d+)$"))
+            if n then plates[n]=w end
+        end
+    end
+    collect(container)
+    for i=1,count do
+        local w=container:At(i)
+        if w then
+            local n=tonumber(w:GetName():match("Plate(%d+)$"))
+            if n then plates[n]=w else collect(w) end
+        end
+    end
+    local cols=0
+    for _,plate in pairs(plates) do
+        for _,w in ipairs(plate:GetNamedChildren()) do
+            cols=math.max(cols,tonumber(w:GetName():match("^Slot(%d+)$")) or 0)
+        end
+        if cols>=12 then break end
+    end
+    if cols<12 then cols=12 end
+    local first=plates[0] and 0 or 1
+    for index,id in pairs(inventory) do
+        if type(index)=="number" and id then
+            local n=math.floor(index/cols)+first
+            local plate=plates[n]
+            if not plate then
+                local suffix=("%02d"):format(n)
+                plate=child(container,"SlotsPlate"..suffix,true) or child(container,"Plate"..suffix,true)
+            end
+            if plate then
+                local slot=child(plate,("Slot%02d"):format(index%cols+1),true)
+                HUD.paintItemOverlay(slot,id,seen)
             end
         end
+    end
+end
+function HUD.paintAuctionItems(window,seen)
+    local child=HUD.itemOverlayChild
+    local list=child(window,"List",true)
+    if not list then return end
+    HUD.watchItemOverlayWindow(list)
+    if not list:IsVisibleEx() then return end
+    local ids=safeCall(auction.GetAuctions) or {}
+    local first=(child(list,"Line00") or child(list,"Line0")) and 0 or 1
+    local count=list.GetElementCount and list:GetElementCount() or 0
+    for i,lot in pairs(ids) do
+        if type(i)=="number" then
+            local line=child(list,("Line%02d"):format(i+first)) or child(list,"Line"..(i+first))
+            if not line and i<count then line=list:At(i+1) end
+            if line and line:IsVisibleEx() then
+                local frame=child(line,"SlotFrame",true) or line
+                local icon=child(frame,"Icon",true) or child(line,"Icon",true)
+                local data=safeCall(auction.GetAuctionInfo,lot)
+                HUD.paintItemOverlay(icon,data and data.itemId,seen)
+            end
+        end
+    end
+end
+function HUD.paintTradeItems(window,seen)
+    local child=HUD.itemOverlayChild
+    local own=safeCall(avatar.GetId)
+    for _,getter in ipairs({interaction.GetExchangeInviter,interaction.GetExchangeInvited}) do
+        local data=safeCall(getter)
+        if data and data.playerId then
+            local frame=child(window,data.playerId==own and "UserFrame" or "CustomerFrame",true)
+            local first=child(frame,"Plate00",true) and 0 or 1
+            for index,id in pairs(data.items or {}) do
+                local plate=child(frame,("Plate%02d"):format(index+first),true)
+                HUD.paintItemOverlay(child(plate,"ItemIcon",true),id,seen)
+            end
+        end
+    end
+end
+function HUD.paintVendorItems(window,seen)
+    local child=HUD.itemOverlayChild
+    local frame=child(window,"BackFrame",true)
+    local tabs=child(window,"TabPanel",true)
+    if not frame or not tabs then return end
+    local getter
+    for key,fn in pairs({TabTrade=avatar.GetVendorList,TabBuyback=avatar.GetVendorBuyback,TabPlayerTrade=avatar.GetSecondhandList}) do
+        local tab=child(tabs,key,true)
+        if tab and tab:GetVariant()==1 then getter=fn;break end
+    end
+    if not getter then return end
+    local items=safeCall(getter) or {}
+    local pageText=child(window,"CurrentPage",true)
+    local page=pageText and tonumber(clean(safeCall(function() return pageText:GetWString() end) or ""):match("%d+"))
+    local prev=child(window,"ActionLeft",true)
+    if not page and prev and prev:IsEnabled() then return end
+    local cells={}
+    for i=1,100 do
+        local plate=child(frame,("Plate%02d"):format(i),true)
+        if not plate then break end
+        cells[i]=plate
+    end
+    local offset=(math.max(1,page or 1)-1)*#cells+(items[0] and 0 or 1)
+    for i,plate in ipairs(cells) do
+        local data=items[offset+i-1]
+        if data then HUD.paintItemOverlay(child(plate,"ItemIcon",true),data.id,seen) end
     end
 end
 function HUD.updateItemOverlays()
@@ -4509,11 +4766,16 @@ function HUD.updateItemOverlays()
     HUD.itemOverlaySlots=rows
     local watched=HUD.itemOverlayWindows or {}
     HUD.itemOverlayWindows=watched
-    for window in pairs(watched) do
-        if not safeCall(function() return window:IsValid() end) then watched[window]=nil end
+    for key,window in pairs(watched) do
+        if not safeCall(function() return window:IsValid() end) then watched[key]=nil end
     end
     local seen={}
     if settings.itemOverlayEnabled then
+        local status=HUD.paintInspectedItemOverlays(seen)
+        if HUD.inspectStatus~=status then
+            HUD.inspectStatus=status
+            setTxt(HUD.inspectLabel,status)
+        end
         local child=HUD.itemOverlayChild
         local function items(container)
             return container and safeCall(containerLib.GetItems,container) or {}
@@ -4552,11 +4814,14 @@ function HUD.updateItemOverlays()
             end
         end
         local bank=HUD.itemOverlayForm("ContextDepositeBox","MainPanel")
-        if bank then
-            local container=child(bank,"Container")
-            local list=container and safeCall(function() return container:At(1) end)
-            grid(list,items(ITEM_CONT_DEPOSITE),0,safeCall(containerLib.GetSize,ITEM_CONT_DEPOSITE),12,"SlotsPlate","Slot",true)
-        end
+        bank=bank or HUD.itemOverlayForm("ContextDepositeBox","DepositeBoxContainer")
+        if bank then HUD.paintBankItems(bank,seen) end
+        local auctionWindow=HUD.itemOverlayForm("ContextAuction","Main")
+        if auctionWindow then HUD.paintAuctionItems(auctionWindow,seen) end
+        local trade=HUD.itemOverlayForm("ContextPlayerTrade","MainPanel") or HUD.itemOverlayForm("ContextPlayerTrade","Main")
+        if trade then HUD.paintTradeItems(trade,seen) end
+        local vendor=HUD.itemOverlayForm("ContextVendorTrade","ParentForm") or HUD.itemOverlayForm("ContextVendorTrade","MainPanel") or HUD.itemOverlayForm("ContextVendorTrade","Main")
+        if vendor then HUD.paintVendorItems(vendor,seen) end
         local character=HUD.itemOverlayForm("ContextCharacter2","MainPanel")
         local equipment=child(character,"FrameEquipment")
         if equipment then
@@ -4564,12 +4829,9 @@ function HUD.updateItemOverlays()
             local variant=ritual and ritual:GetVariant() or 0
             local container=ITEM_CONT_EQUIPMENT
             if variant~=0 then
-                local presets={ITEM_CONT_EQUIPMENT_RITUAL_1,ITEM_CONT_EQUIPMENT_RITUAL_2,ITEM_CONT_EQUIPMENT_RITUAL_3}
-                local preset=safeCall(avatar.GetRitualActivePreset)
-                container=preset and presets[preset]
+                container=HUD.ritualContainer(safeCall(avatar.GetRitualActivePreset))
             end
-            local inventory=items(container)
-            local sets=variant~=0 and HUD.itemOverlaySetCounts(inventory)
+            local cells={}
             local slots={DRESS_SLOT_HELM,DRESS_SLOT_MANTLE,DRESS_SLOT_CLOAK,DRESS_SLOT_ARMOR,DRESS_SLOT_GLOVES,
                 DRESS_SLOT_BELT,DRESS_SLOT_PANTS,DRESS_SLOT_BOOTS,DRESS_SLOT_DEATHINSURANCE,DRESS_SLOT_EARRING2,
                 DRESS_SLOT_EARRING1,DRESS_SLOT_NECKLACE,DRESS_SLOT_TABARD,DRESS_SLOT_SHIRT,DRESS_SLOT_BRACERS,
@@ -4581,17 +4843,19 @@ function HUD.updateItemOverlays()
                 if index~=nil and (variant==0 or i~=9 and i~=13 and i<22) then
                     local widget="Slot"..("%02d"):format(i)
                     local slot=child(equipment,widget) or child(extra,widget)
-                    local id=index and (inventory[index] or safeCall(containerLib.GetItem,container,index))
-                    HUD.paintItemOverlay(slot,id,seen,true,sets)
+                    if slot and slot:IsVisibleEx() then cells[slot]=index end
                 end
             end
+            local visible,inventory=HUD.itemOverlayEquipment(cells,container)
+            local sets=variant~=0 and HUD.itemOverlaySetCounts(inventory)
+            for slot,id in pairs(visible) do
+                HUD.paintItemOverlay(slot,id,seen,true,sets)
+            end
         end
-        HUD.paintInspectedItemOverlays(seen)
     end
-    for slot,row in pairs(rows) do
-        if not safeCall(function() return slot:IsValid() and row.root:IsValid() end) then rows[slot]=nil
-        elseif row.visible and (not settings.itemOverlayEnabled
-            or not seen[slot] and safeCall(function() return slot:IsVisibleEx() end)) then
+    for key,row in pairs(rows) do
+        if not safeCall(function() return row.slot:IsValid() and row.root:IsValid() end) then rows[key]=nil
+        elseif row.visible and (not settings.itemOverlayEnabled or not seen[key]) then
             row.root:Show(false)
             row.visible=false
         end
@@ -4599,6 +4863,13 @@ function HUD.updateItemOverlays()
 end
 local function tick()
     HUD.tick=HUD.tick+1
+    if HUD.pendingPanelRestore then
+        local message=HUD.finishPanelRestore(HUD.pendingPanelRestore,true)
+        if HUD.page=="Builds" then
+            setTxt(HUD.buildWidgets.status,message)
+            HUD.renderPanelUndo()
+        end
+    end
     if settings.itemOverlayEnabled then HUD.refreshItemOverlays() end
     if settings.minimapAllies or settings.minimapDomination then safeCall(HUD.updateMinimapAllies) end
     HUD.syncCooldownCombatEvents()
@@ -4625,6 +4896,7 @@ local function tick()
     -- On clients without animation-step events, fall back to 1-second timer.
     if not HUD.fastTimerRunning then
         HUD.clockMs=HUD.clockMs+1000
+        if #HUD.noticeQueue>0 then HUD.expireNotices() end
         HUD.flashTicks=HUD.flashTicks+10
         HUD.blinkPhase=flashPhaseFor("ally")
         refreshFlashVisibility()
@@ -4874,6 +5146,7 @@ HUD.sidebarSections={
     {key="builds",text="Билды",context="global",pages={"Builds"}},
     {key="stats",text="Характеристики",context="global",pages={"Stats"}},
     {key="pets",text="Выбор питомцев",context="global",pages={"Pets"}},
+    {key="notices",text="Оповещения",context="global",pages={"Notices"}},
     {key="sounds",text="Звуки",context="global",pages={"Sounds"}},
     {key="share",text="Обмен",context="global",pages={"Share"}}
 }
@@ -4881,7 +5154,7 @@ HUD.sidebarModuleSettings={
     pets="petBlockEnabled",
     party="showGroup", overview="showEnemyRoster", mark="showTargetMark",
     dr="overviewShowDiminishing", accept="autoAcceptEnabled", screen="screenEnabled",
-    sounds="soundModuleEnabled"
+    notices="noticeEnabled", sounds="soundModuleEnabled"
 }
 HUD.sectionsByKey={}
 for _,entry in ipairs(HUD.sidebarSections) do HUD.sectionsByKey[entry.key]=entry end
@@ -5352,6 +5625,174 @@ function HUD.buildData()
     local section=common.GetAddonName().."_BuildLibrary"
     return userMods.GetGlobalConfigSection(section) or {},section
 end
+-- Native panel data is signed (and can contain multiple forms for a warlock).
+-- Pass it back unchanged. Keep only the live bindings for this restore in memory.
+function HUD.validPanel(data)
+    if type(data)=="table" then return next(data)~=nil end
+    return type(data)=="string" and data:find("%S")~=nil
+end
+function HUD.panelContextMatches(job)
+    return job and job.player==avatar.GetId() and job.class==str(avatar.GetClass())
+        and job.active==avatar.GetActiveBuild()
+end
+function HUD.hasBuildTalents(build)
+    local missing={}
+    for key in pairs(build.cells) do
+        if HUD.savedBuildRank(build,key)>0 then missing[key]=true end
+    end
+    HUD.visitBuildCells(function(key,t,field)
+        local rank=field<0 and (t.currentRank or 0) or (t.isLearned and 1 or 0)
+        if rank>=HUD.savedBuildRank(build,key) then missing[key]=nil end
+    end)
+    return not next(missing)
+end
+function HUD.readPanelActions(size)
+    local slots={}
+    for i=0,size-1 do
+        local action=avatar.GetActionInfo(i)
+        if action then
+            local kind,id=action.type,action.id
+            local bind,key=nil,id
+            if kind==ACTION_TYPE_SPELL then
+                id=safeCall(spellLib.GetObjectSpell,id)
+                -- Object IDs can change when a spell is recreated during a build switch.
+                if id then key=safeCall(common.GetIntIdFromResource,id) or key end
+                bind=avatar.BindSpellToActionPanel
+            elseif kind==ACTION_TYPE_ITEM then bind=avatar.BindItemToActionPanel
+            elseif kind==ACTION_TYPE_MOUNT then bind=avatar.BindMountSkinToActionPanel
+            elseif kind==ACTION_TYPE_EMOTE then bind=avatar.BindEmoteToActionPanel
+            elseif kind==ACTION_TYPE_MOUNT_METAMORPH then bind=avatar.BindMountMetamorphToActionPanel end
+            slots[i]={key=tostring(kind)..":"..tostring(key),id=id,bind=bind,
+                single=kind==ACTION_TYPE_MOUNT_METAMORPH}
+        end
+    end
+    return slots
+end
+function HUD.samePanel(job,slots)
+    for i=0,job.size-1 do
+        local a,b=job.slots[i],slots[i]
+        if (a and a.key)~=(b and b.key) then return false end
+    end
+    return true
+end
+function HUD.checkPanelFills(job,after)
+    local missing=0
+    for i,key in pairs(job.fills) do
+        if not after[i] or after[i].key~=key then missing=missing+1 end
+    end
+    if missing>0 and job.wait<5 then
+        HUD.pendingPanelRestore=job
+        return "Проверяю возвращённые кнопки..."
+    end
+    -- Re-applying the same build can remove and then restore the same extras.
+    -- Keep the previous undo when the final layout has not actually changed.
+    if not HUD.panelContextMatches(HUD.panelUndo) or not HUD.samePanel(job,after) then HUD.panelUndo=job end
+    if job.lost+missing>0 then
+        return "Не удалось вернуть кнопок: "..(job.lost+job.skipped+missing)..". Доступна отмена."
+    end
+    if job.skipped>0 then return "Все действия на месте. Пропущено дублей: "..job.skipped end
+    if job.empty then return "Игра вернула пустую панель. Вернул прежние кнопки." end
+    if job.restored>0 then return "Раскладка применена. Сохранено ещё кнопок: "..job.restored end
+    return "Раскладка применена."
+end
+function HUD.finishPanelRestore(job,delayed)
+    HUD.pendingPanelRestore=nil
+    if not HUD.panelContextMatches(job) or avatar.GetMaxActionCount()~=job.size then
+        return "Проверка панели прервана."
+    end
+    job.wait=(job.wait or 0)+(delayed and 1 or 0)
+    local after=safeCall(HUD.readPanelActions,job.size)
+    if not after or object.IsInCombat(job.player) then
+        HUD.panelUndo=job
+        return "Проверка панели прервана. Доступна отмена вне боя."
+    end
+    if job.undoing then
+        if HUD.samePanel(job,after) then
+            HUD.panelUndo=nil
+            return "Прежняя раскладка восстановлена."
+        end
+        if job.wait>=5 then return "Игра не подтвердила отмену. Можно повторить." end
+        HUD.pendingPanelRestore=job
+        return "Проверяю отмену..."
+    end
+    -- A submitted Bind* may still be in flight. Verify it without sending it twice.
+    if job.fills then return HUD.checkPanelFills(job,after) end
+    local empty=not next(after)
+    local changed=not HUD.samePanel(job,after)
+    if (not changed or empty) and job.wait<5 then
+        HUD.pendingPanelRestore=job
+        return "Проверяю раскладку..."
+    end
+    if not changed then return "Раскладка не изменилась." end
+    local counts={}
+    for _,action in pairs(after) do counts[action.key]=(counts[action.key] or 0)+1 end
+    -- First reserve exact matches, then consume moved buttons, including duplicates.
+    local moved,missing,duplicates={},{},{}
+    for i=0,job.size-1 do
+        local old=job.slots[i]
+        if old and after[i] and old.key==after[i].key then counts[old.key]=counts[old.key]-1 end
+    end
+    for i=0,job.size-1 do
+        local old=job.slots[i]
+        if old and (not after[i] or after[i].key~=old.key) then
+            if (counts[old.key] or 0)>0 then
+                counts[old.key]=counts[old.key]-1
+            elseif counts[old.key]~=nil then
+                duplicates[#duplicates+1]={index=i,action=old}
+            else
+                counts[old.key]=0
+                if after[i] then moved[#moved+1]=old else missing[i]=old end
+            end
+        end
+    end
+    -- Fill holes only. When space is tight, keep distinct actions before extra copies.
+    local slot,restored,lost,skipped=0,0,0,0
+    job.fills={}
+    local function fill(old,preferred)
+        local index=preferred
+        if not index or after[index] then
+            while slot<job.size and after[slot] do slot=slot+1 end
+            index=slot
+        end
+        if index>=job.size or avatar.GetActionInfo(index) then return false end
+        local ok,result
+        if old.single then ok,result=pcall(old.bind,index) else ok,result=pcall(old.bind,old.id,index) end
+        if not ok or result==false then return false end
+        -- Reserve immediately, even when GetActionInfo still sees a free slot.
+        after[index]=old
+        job.fills[index]=old.key
+        restored=restored+1
+        return true
+    end
+    for i,old in pairs(missing) do if not fill(old,i) then lost=lost+1 end end
+    for _,old in ipairs(moved) do if not fill(old) then lost=lost+1 end end
+    for _,copy in ipairs(duplicates) do
+        if not fill(copy.action,copy.index) then skipped=skipped+1 end
+    end
+    job.empty,job.restored,job.lost,job.skipped=empty,restored,lost,skipped
+    job.wait=0
+    if restored>0 then after=safeCall(HUD.readPanelActions,job.size) or {} end
+    return HUD.checkPanelFills(job,after)
+end
+function HUD.restoreBuildPanel(selected,active)
+    if not selected or not HUD.validPanel(selected.bars) then return "В этом билде нет сохранённой панели." end
+    if not safeCall(HUD.hasBuildTalents,selected) then
+        return "Сначала установи этот билд и дождись изучения умений."
+    end
+    local class=avatar.GetClass()
+    local backup=safeCall(avatar.SaveActionPanel,class,active)
+    local size=safeCall(avatar.GetMaxActionCount)
+    if not HUD.validPanel(backup) or not size or size<1 then return "Текущая панель ещё недоступна." end
+    local slots=safeCall(HUD.readPanelActions,size)
+    if not slots then return "Не удалось прочитать текущие кнопки." end
+    for _,action in pairs(slots) do
+        if not action.bind or not (action.single or action.id) then return "Дождись загрузки всех кнопок." end
+    end
+    local job={player=avatar.GetId(),class=str(class),active=active,backup=backup,size=size,slots=slots}
+    local ok,result=pcall(avatar.LoadActionPanel,class,active,selected.bars)
+    if not ok or result==false then return "Игра не приняла сохранённую панель." end
+    return HUD.finishPanelRestore(job,false)
+end
 function HUD.buildAction(action)
     local w=HUD.buildWidgets
     local class=HUD.buildClass
@@ -5392,16 +5833,24 @@ function HUD.buildAction(action)
     if class~=str(avatar.GetClass()) then return "Для этого действия нужен персонаж выбранного класса." end
     if object.IsInCombat(avatar.GetId()) then return "Доступно вне боя." end
     local active=avatar.GetActiveBuild()
-    if action=="Bars" and selected then
-        if not selected.bars then return "В этом билде нет сохранённой панели." end
-        avatar.LoadActionPanel(avatar.GetClass(),active,selected.bars)
-        return "Порядок кнопок передан игре."
+    if active==nil or avatar.GetViewedBuild()~=active then return "Открой текущий билд персонажа в окне талантов." end
+    if HUD.pendingPanelRestore then return "Дождись проверки предыдущей раскладки." end
+    if action=="Bars" then return HUD.restoreBuildPanel(selected,active) end
+    if action=="UndoBars" then
+        local undo=HUD.panelUndo
+        if not HUD.panelContextMatches(undo) then return "Открой прежнюю грань персонажа." end
+        local ok,result=pcall(avatar.LoadActionPanel,avatar.GetClass(),active,undo.backup)
+        if not ok or result==false then return "Игра не приняла прежнюю раскладку." end
+        undo.undoing=true
+        undo.wait=0
+        return HUD.finishPanelRestore(undo,false)
     end
-    if avatar.GetViewedBuild()~=active then return "Открой текущий билд персонажа в окне талантов." end
     if action=="Save" then
         local name=clean(w.input:GetText())
         if name=="" then return "Введи название билда." end
-        local build={name=name,cells={},directRanks=true,bars=avatar.SaveActionPanel(avatar.GetClass(),active)}
+        local bars=safeCall(avatar.SaveActionPanel,avatar.GetClass(),active)
+        if not HUD.validPanel(bars) then return "Панель не загружена. Билд не перезаписан." end
+        local build={name=name,cells={},directRanks=true,bars=bars}
         local atlas={}
         HUD.visitBuildCells(function(key,t,field)
             if field<0 and (t.currentRank or 0)>0 then build.cells[key]=t.currentRank
@@ -5759,6 +6208,11 @@ function HUD.renderStats()
     w.quickPrev:Show(first>0)
     w.quickNext:Show(first+7<#list)
 end
+function HUD.renderPanelUndo()
+    local w=HUD.buildWidgets
+    w.undo:Show(not HUD.pendingPanelRestore and HUD.panelUndo~=nil and HUD.panelUndo.class==HUD.buildClass
+        and HUD.panelContextMatches(HUD.panelUndo) and not w.exportBox:IsVisibleEx())
+end
 function HUD.renderBuilds()
     local w=HUD.buildWidgets
     w.root:Show(HUD.page=="Builds")
@@ -5773,6 +6227,7 @@ function HUD.renderBuilds()
     local build=list[HUD.buildIndex]
     HUD.renderProfileSelect(w,list,HUD.buildIndex,"Нет сохранённых билдов")
     w.export:Show(build~=nil)
+    HUD.renderPanelUndo()
     w.delete:Show(build~=nil)
     setBtn(w.delete,HUD.buildDeleteClass==HUD.buildClass and HUD.buildDeleteIndex==HUD.buildIndex and "Подтвердить" or "Удалить билд")
     setBtn(w.preview,HUD.buildExpanded and "Свернуть схему" or "Развернуть схему билда")
@@ -5862,15 +6317,301 @@ end
 function HUD.checkPetTarget()
     if not settings.petBlockEnabled then return end
     local id=safeCall(avatar.GetTarget)
-    if not id or safeCall(unit.IsPlayer,id)==true then return end
+    if not id or not safeCall(object.IsExist,id) or safeCall(object.IsPlayer or unit.IsPlayer,id)==true then return end
     local isPet=safeCall(unit.IsPet,id)==true
     local owner=safeCall(unit.GetFollowerMaster,id)
     if not owner and isPet then owner=safeCall(unit.GetPetOwner,id) end
     if not owner and not isPet then return end
-    local class=owner and safeCall(unit.GetClass,owner)
+    local class=owner and safeCall(object.IsExist,owner) and safeCall(unit.GetClass,owner)
     local key=str(type(class)=="table" and class.className or class):upper()
     if not settings.petBlockedClasses[key] then return end
     safeCall(avatar.UnselectTarget)
+end
+HUD.noticeColors={{"Золото","ffce58"},{"Красный","ff5656"},{"Зелёный","63ff97"},{"Голубой","62dfff"},{"Розовый","ff72dd"},{"Белый","ffffff"},{"Оранжевый","ff9138"}}
+HUD.noticeRows={"На мне","На союзнике","На враге","С меня","С союзника","С врага"}
+HUD.noticeIndex={}
+HUD.noticeSeen={}
+HUD.noticeQueue={}
+function HUD.indexNotices()
+    HUD.noticeIndex={}
+    HUD.noticeSeen={}
+    for key,r in pairs(settings.noticeRules) do
+        local name=HUD.Encyclopedia.NormalizeName(r.name)
+        local rules=HUD.noticeIndex[name] or {}
+        rules[#rules+1]=r
+        HUD.noticeIndex[name]=rules
+    end
+    for _,rules in pairs(HUD.noticeIndex) do
+        table.sort(rules,function(a,b) return a.order<b.order end)
+    end
+end
+HUD.indexNotices()
+function HUD.syncNoticeUnits()
+    local wanted={}
+    if settings.noticeEnabled and next(HUD.noticeIndex) then
+        local own=safeCall(avatar.GetId)
+        if own then wanted[own]=true end
+        for _,id in pairs(safeCall(avatar.GetUnitList) or {}) do
+            if HUD.loadedUnit(id) then wanted[id]=true end
+        end
+    end
+    local function subscribe(fn,id)
+        for _,e in ipairs({"EVENT_OBJECT_BUFF_ADDED","EVENT_OBJECT_BUFF_CHANGED","EVENT_OBJECT_BUFF_REMOVED"}) do
+            safeCall(fn,e,id)
+        end
+    end
+    for id in pairs(HUD.noticeUnits or {}) do
+        if not wanted[id] then
+            HUD.noticeSeen[id]=nil
+            if not HUD.personalSubscribed[id] then subscribe(common.DisablePersonalEvent,id) end
+        end
+    end
+    for id in pairs(wanted) do
+        if not (HUD.noticeUnits or {})[id] and not HUD.personalSubscribed[id] then subscribe(common.EnablePersonalEvent,id) end
+    end
+    HUD.noticeUnits=wanted
+end
+function HUD.drawNotices()
+    if not HUD.noticeUI then return end
+    local w=HUD.noticeUI
+    local size=settings.noticeSize
+    local edit=settings.noticeEnabled and HUD.page=="Notices" and HUD.settingsFrame:IsVisibleEx()
+    w.grip:Show(edit)
+    DnD.Enable(w.grip,edit)
+    w.root:Show(settings.noticeEnabled and (edit or #HUD.noticeQueue>0))
+    for i,line in ipairs(w.lines) do
+        local msg=HUD.noticeQueue[i]
+        line:Show(msg~=nil)
+        if msg then
+            pos(line,0,30+(i-1)*(size+7),720,size+7)
+            line:SetFormat('<html fontname="AllodsWest" fontsize="'..size..'" color="0xff'..HUD.noticeColors[msg.color][2]..'" alignx="center" aligny="middle" shadow="1" outline="2"><r name="value"/></html>')
+            setTxt(line,msg.text)
+        end
+    end
+end
+function HUD.pushNotice(text,tint)
+    table.insert(HUD.noticeQueue,1,{text=text,color=tint,expires=HUD.clockMs+settings.noticeTime*1000})
+    HUD.noticeQueue[5]=nil
+    HUD.drawNotices()
+    if settings.noticeSound>0 then safeCall(HUD.playCue,settings.noticeSound) end
+end
+function HUD.expireNotices()
+    local changed=false
+    for i=#HUD.noticeQueue,1,-1 do
+        if HUD.noticeQueue[i].expires<=HUD.clockMs then table.remove(HUD.noticeQueue,i);changed=true end
+    end
+    if changed then HUD.drawNotices() end
+end
+function HUD.noticeText(text,who,stacks)
+    return (text:gsub("{%s*[Нн][Ии][Кк]%s*}",function() return who end)
+        :gsub("{%s*[Сс][Тт][Аа][Кк]%s*}",tostring(stacks)))
+end
+function HUD.noticeEvent(e,removed)
+    if not settings.noticeEnabled or not next(HUD.noticeIndex) or not e or not e.buffId or not e.objectId then return end
+    local id,bid=e.objectId,e.buffId
+    local seen=HUD.noticeSeen[id] or {}
+    local old=seen[bid]
+    local row,rules,who,stacks
+    if removed and old then
+        seen[bid]=nil
+        rules,row,who,stacks=old.rules,old.side+3,old.who,old.stacks
+    else
+        -- A removed buff ID is already invalid. Its event still carries the name.
+        local b
+        local name=e.buffName
+        if not name and not removed then
+            b=safeCall(object.GetBuffInfo,bid)
+            name=b and b.name
+        end
+        if not name then return end
+        rules=HUD.noticeIndex[HUD.Encyclopedia.NormalizeName(clean(name))]
+        if not rules then return end
+        if removed then
+            stacks=1
+        else
+            b=b or safeCall(object.GetBuffInfo,bid)
+            if not b then return end
+            stacks=math.max(1,tonumber(b.stackCount) or 1)
+            if old and old.rules==rules and old.stacks==stacks then return end
+        end
+        if id==safeCall(avatar.GetId) then row=1
+        elseif not HUD.loadedUnit(id) then return
+        elseif safeCall(object.IsEnemy,id) then row=3
+        elseif safeCall(object.IsFriend,id) or HUD.byId[id] then row=2
+        else return end
+        who=clean(safeCall(object.GetName,id) or "")
+        if removed then row=row+3
+        else
+            HUD.noticeSeen[id]=seen
+            seen[bid]={rules=rules,side=row,who=who,stacks=stacks}
+        end
+    end
+    local previous=old and old.rules==rules and old.stacks or 0
+    for _,rule in ipairs(rules) do
+        local c=rule["r"..row]
+        if c and c.on and stacks>=rule.stack and (removed or previous<rule.stack) then
+            local msg=c.text~="" and c.text or ((removed and "Снят " or "")..rule.name.." • "..who)
+            HUD.pushNotice(HUD.noticeText(msg,who,stacks),c.color)
+        end
+    end
+end
+function HUD.createNotices(theme)
+    local w={rows={},list={},lines={},page=0}
+    HUD.noticeUI=w
+    w.root=panel(mainForm,"hud_NoticeRoot",420,180,720,290,{r=0,g=0,b=0,a=0},"PnlSolidNC")
+    w.grip=button(w.root,"hud_NoticeGrip","Переместить оповещения",230,0,260,26)
+    DnD.Init(w.root,w.grip,true,false)
+    for i=1,4 do
+        w.lines[i]=label(w.root,"hud_NoticeLine"..i,"",0,30,720,50)
+        w.lines[i]:SetTransparentInput(true)
+    end
+    local p=panel(HUD.settingsBody,"hud_NoticePanel",17,82,566,675,theme.surface)
+    w.panel=p
+    local function btn(k,s,x,y,width) return button(p,"hud_Notice"..k,s,x,y,width,30) end
+    local function edit(k,x,y,width) return make(p,"EdtShare","hud_Notice"..k,x,y,width,30) end
+    label(p,"hud_NoticeTitle","Название бафа",12,8,355,24)
+    label(p,"hud_NoticeStackTitle","От стаков",436,8,116,24)
+    w.name=edit("Name",12,35,412)
+    w.stack=edit("Stack",436,35,115)
+    for i,title in ipairs(HUD.noticeRows) do
+        local y=102+(i-1)*35+(i>3 and 32 or 0)
+        if i==1 or i==4 then label(p,"hud_NoticeGroup"..i,i==1 and "Появление эффекта" or "Снятие эффекта",12,y-27,540,24) end
+        w.rows[i]={toggle=btn("Toggle"..i,title,12,y,144),text=edit("Text"..i,162,y,263),tint=btn("Color"..i,"",432,y,120)}
+    end
+    label(p,"hud_NoticeHelp","В тексте можно указать {ник} и {стак}.",12,347,545,25)
+    btn("Save","Сохранить",12,378,160)
+    btn("New","Новое",179,378,117)
+    btn("Test","Проверить",303,378,126)
+    btn("Delete","Удалить",436,378,116)
+    w.size=btn("Size","",12,419,137)
+    w.time=btn("Time","",155,419,137)
+    w.sound=btn("Sound","",298,419,254)
+    w.status=label(p,"hud_NoticeStatus","",12,457,540,26)
+    for i=1,4 do w.list[i]=btn("Pick"..i,"",12,488+(i-1)*35,540) end
+    btn("Prev","<",12,633,56)
+    w.count=label(p,"hud_NoticeCount","",90,635,370,25)
+    btn("Next",">",496,633,56)
+    w.menu=panel(p,"hud_NoticeSoundMenu",230,451,322,220,theme.window)
+    w.scroll=make(w.menu,"Scr","hud_NoticeSoundScroll",3,3,316,214)
+    w.cues={}
+    for i=0,#HUD.soundNames do
+        local row=button(w.menu,"hud_NoticeCue"..i,HUD.soundNames[i] or "Без звука",0,0,295,32)
+        w.cues[i]=row
+        w.scroll:PushBack(row)
+    end
+    w.menu:Show(false)
+    HUD.editNotice()
+    HUD.drawNotices()
+end
+function HUD.editNotice(key)
+    local w=HUD.noticeUI
+    w.key=key
+    local r=settings.noticeRules[key] or {}
+    w.name:SetText(ws(r.name or ""))
+    w.stack:SetText(ws(tostring(r.stack or 1)))
+    for i,line in ipairs(w.rows) do
+        local c=r["r"..i] or {on=i==1,color=i==3 and 2 or 1}
+        line.on,line.color=c.on,c.color
+        line.text:SetText(ws(c.text or ""))
+    end
+    setTxt(w.status,"Перетащите плашку оповещений на экране.")
+end
+function HUD.renderNotices()
+    local w=HUD.noticeUI
+    if HUD.page~="Notices" or not settings.noticeEnabled then w.menu:Show(false) end
+    w.panel:Show(HUD.page=="Notices")
+    HUD.drawNotices()
+    if HUD.page~="Notices" then return end
+    for i,line in ipairs(w.rows) do
+        line.toggle:SetVariant(line.on and 1 or 0)
+        setBtn(line.toggle,(line.on and "[V] " or "[ ] ")..HUD.noticeRows[i])
+        setBtn(line.tint,HUD.noticeColors[line.color][1])
+    end
+    setBtn(w.size,"Шрифт "..settings.noticeSize)
+    setBtn(w.time,"Время "..settings.noticeTime.." с")
+    setBtn(w.sound,"Звук  /  "..(HUD.soundNames[settings.noticeSound] or "Выкл").."  v")
+    w.keys={}
+    for k in pairs(settings.noticeRules) do w.keys[#w.keys+1]=k end
+    table.sort(w.keys,function(a,b) return settings.noticeRules[a].order<settings.noticeRules[b].order end)
+    local pages=math.max(1,math.ceil(#w.keys/4))
+    w.page=math.max(0,math.min(w.page,pages-1))
+    for i,b in ipairs(w.list) do
+        local k=w.keys[w.page*4+i]
+        b:Show(k~=nil)
+        if k then
+            local rule=settings.noticeRules[k]
+            setBtn(b,rule.order..". "..rule.name.."  /  от "..rule.stack.." ст.")
+            b:SetVariant(k==w.key and 1 or 0)
+        end
+    end
+    setTxt(w.count,"Оповещения   "..(w.page+1).." / "..pages)
+end
+function HUD.noticeClick(action)
+    if not settings.noticeEnabled then return end
+    local w=HUD.noticeUI
+    local i=tonumber(action:match("%d+$"))
+    local line=w.rows[i]
+    local open=w.menu:IsVisibleEx()
+    w.menu:Show(false)
+    if action~="Delete" then w.confirm=nil end
+    local save=false
+    if action:match("^Pick") then HUD.editNotice(w.keys[w.page*4+i])
+    elseif action=="New" then HUD.editNotice()
+    elseif action=="Next" then w.page=w.page+1
+    elseif action=="Prev" then w.page=w.page-1
+    elseif action:match("^Toggle") then line.on=not line.on
+    elseif action:match("^Color") then line.color=line.color%#HUD.noticeColors+1
+    elseif action=="Size" then settings.noticeSize=settings.noticeSize>=55 and 20 or settings.noticeSize+5;save=true
+    elseif action=="Time" then settings.noticeTime=settings.noticeTime%15+1;save=true
+    elseif action=="Sound" then
+        if not open then
+            for index,b in pairs(w.cues) do b:SetVariant(index==settings.noticeSound and 1 or 0) end
+            w.menu:Show(true)
+            if w.scroll.EnsureVisible then w.scroll:EnsureVisible(w.cues[settings.noticeSound] or w.cues[0]) end
+        end
+    elseif action:match("^Cue%d+$") and open and w.cues[i] then
+        settings.noticeSound=i
+        save=true
+    elseif action=="Delete" and w.key then
+        if w.confirm~=w.key then w.confirm=w.key;setTxt(w.status,"Нажмите «Удалить» ещё раз для подтверждения.");return end
+        settings.noticeRules[w.key]=nil
+        HUD.editNotice()
+        save=true
+    elseif action=="Save" or action=="Test" then
+        local name=HUD.Encyclopedia.PlainName(clean(w.name:GetText()))
+        if not name then setTxt(w.status,"Введите название бафа.");return end
+        local r={name=name,stack=math.max(1,math.floor(tonumber(clean(w.stack:GetText())) or 1))}
+        local enabled=false
+        for n,v in ipairs(w.rows) do
+            local msg=clean(v.text:GetText())
+            r["r"..n]={on=v.on,color=v.color,text=msg}
+            if v.on and not enabled and action=="Test" then
+                local text=msg~="" and msg or ((n>3 and "Снят " or "")..name.." • Игрок")
+                HUD.pushNotice(HUD.noticeText(text,"Игрок",r.stack),v.color)
+                return
+            end
+            enabled=enabled or v.on
+        end
+        if not enabled then setTxt(w.status,"Включите хотя бы одну строку.");return end
+        local selected=settings.noticeRules[w.key]
+        if selected and HUD.Encyclopedia.NormalizeName(selected.name)==HUD.Encyclopedia.NormalizeName(name) then
+            r.order=selected.order
+        else
+            local last=w.keys[#w.keys]
+            r.order=(last and settings.noticeRules[last].order or 0)+1
+            w.page=math.floor(#w.keys/4)
+            w.key="notice"..r.order
+        end
+        settings.noticeRules[w.key]=r
+        HUD.editNotice(w.key)
+        save=true
+    end
+    if save then
+        saveCfg()
+        if action=="Delete" or action=="Save" then HUD.indexNotices();HUD.syncNoticeUnits() end
+        setTxt(w.status,action=="Save" and "Сохранено. Другой баф добавится отдельной строкой." or "Сохранено")
+    end
+    HUD.renderNotices()
 end
 function HUD.renderSounds()
     local show=HUD.page=="Sounds"
@@ -5909,14 +6650,13 @@ HUD.acceptSections={
         {"check","RaidRegistration","Автоприём в Обсерваторию и Садрок"},{"check","Roles","Выбирать доступные роли"},{"check","Damage","ДД"},{"check","Heal","Хил"},{"check","Tank","Танк"}}},
     {key="InviteOut",text="Автоприглашение",fields={
         {"check","AutoInvite","Приглашать по личному сообщению"},{"people","InviteMode","От кого"},
-        {"edit","InviteCmd","Команды в личке"},{"list","InviteNames","Список для личных сообщений"},
-        {"check","GuildInvite","Приглашать из чата гильдии"},{"edit","GuildCmd","Команды в чате гильдии"}}},
+        {"edit","InviteCmd","Команды в личке"},{"list","InviteNames","Список для личных сообщений"}}},
     {key="Leader",text="Автопередача лидерства",fields={
         {"people","LeadMode","От кого"},{"edit","LeadCmd","Команды передачи лидерства"},{"list","LeadNames","Список передачи лидерства"}}},
     {key="Exit",text="Автовыход",fields={
         {"map","ExitMode","Карты для выхода по личному сообщению"},{"edit","ExitCmd","Команды выхода"},{"list","ExitMaps","Карты для выхода"}}}
 }
-HUD.acceptPrefDefaults={InviteCmd="+",GuildCmd="++",LeadCmd="!лидер",ExitCmd="!выход",InviteMode=2,LeadMode=2}
+HUD.acceptPrefDefaults={InviteCmd="+",LeadCmd="!лидер",ExitCmd="!выход",InviteMode=2,LeadMode=2}
 function HUD.acceptPref(key)
     local value=settings.acceptPrefs[key]
     if value~=nil then return value end
@@ -5977,18 +6717,16 @@ function HUD.commandMatches(key,text)
 end
 function HUD.runAcceptCommand(e)
     if not e or e.isEcho or not e.sender or (e.senderId and e.senderId==avatar.GetId()) then return end
-    local whisper=e.chatType==CHAT_TYPE_WHISPER
-    if not whisper and e.chatType~=CHAT_TYPE_GUILD then return end
+    if e.chatType==nil or e.chatType~=CHAT_TYPE_WHISPER then return end
     local cmd=clean(e.msg)
     local rules=settings.autoAcceptTypes
     local inRaid=raid.IsExist()
     local party=inRaid and raid or group
     if HUD.sectionEnabled("InviteOut") then
-        local invite=whisper and rules.AutoInvite and HUD.commandMatches("InviteCmd",cmd) and HUD.acceptPerson("InviteMode","InviteNames",e.sender)
-        local guildInvite=not whisper and rules.GuildInvite and HUD.commandMatches("GuildCmd",cmd)
-        if (invite or guildInvite) and party.CanInvite() then party.InviteByName(e.sender);return end
+        local invite=rules.AutoInvite and HUD.commandMatches("InviteCmd",cmd) and HUD.acceptPerson("InviteMode","InviteNames",e.sender)
+        if invite and party.CanInvite() then party.InviteByName(e.sender);return end
     end
-    if not whisper or not e.senderUniqueId or not party.IsExist() then return end
+    if not e.senderUniqueId or not party.IsExist() then return end
     if HUD.sectionEnabled("Leader") and HUD.commandMatches("LeadCmd",cmd) and party.IsLeader() and
         party.GetMemberInfo(e.senderUniqueId) and HUD.acceptPerson("LeadMode","LeadNames",e.sender) then
         if inRaid then raid.ChangeLeader(e.senderUniqueId) else group.SetLeader(e.senderUniqueId) end
@@ -6166,15 +6904,21 @@ HUD.screenDraft={timer=true,stacks=true,target=false}
 function HUD.selectScreenContainer(container)
     HUD.screenContainer=container
     HUD.screenIndex=0
-    for i=1,settings.screenFormCount do
+    for _,i in ipairs(HUD.screenPanelIds) do
         local f=HUD.screenForm(i)
-        if not f.deleted and (f.container or 1)==container then HUD.screenIndex=i;break end
+        if (f.container or 1)==container then HUD.screenIndex=i;break end
     end
     HUD.screenMode="container"
     HUD.screenSelection=nil
 end
+function HUD.stopScreenArrange()
+    if not HUD.screenArrange then return end
+    HUD.screenArrange=false
+    HUD.drawScreenBuffs()
+end
 function HUD.renderScreenSettings()
     local visible=HUD.page=="ScreenBuffs"
+    if not visible or not settings.screenEnabled then HUD.stopScreenArrange() end
     if HUD.settingsFrame.SetFade then HUD.settingsFrame:SetFade(visible and HUD.screenArrange and .35 or 1) end
     local placement=HUD.settingsFrame:GetPlacementPlain()
     local width=visible and 1040 or (HUD.page=="Builds" and HUD.buildExpanded and 1250 or 838)
@@ -6187,23 +6931,26 @@ function HUD.renderScreenSettings()
     pos(HUD.settingsDivider,7,39,width-15,1)
     pos(HUD.settingsBody,229,0,width-238,822)
     HUD.screenPanel:Show(visible)
-    if not visible then HUD.screenArrange=false;return end
-    if HUD.screenForm(HUD.screenIndex).deleted or (HUD.screenIndex==0 and not HUD.screenContainer) then
-        HUD.selectScreenContainer(0)
-        for c=1,settings.screenContainers do
-            if not settings.screenForms["removed"..c] then HUD.selectScreenContainer(c);break end
-        end
+    if not visible then return end
+    if not HUD.screenPanelNumbers[HUD.screenIndex] and (HUD.screenIndex~=0 or not HUD.screenContainer) then
+        HUD.selectScreenContainer(math.min(1,settings.screenContainers))
     end
     local w=HUD.screenControls
     local f=HUD.screenForm(HUD.screenIndex)
+    if w.editingPanel~=HUD.screenIndex then
+        w.editingPanel=HUD.screenIndex
+        w.panelName:SetText(ws(f.name or ""))
+    end
     local function state(on) return on and "ВКЛ" or "ВЫКЛ" end
     w.Enable:Show(false)
     pos(w.Arrange,10,10,746,31)
     setBtn(w.Enable,"Экранные бафы: "..state(settings.screenEnabled))
     setBtn(w.Precise,"Точная проверка имён бафов: "..state(settings.screenPreciseNames))
     setBtn(w.Arrange,"Расстановка на экране: "..state(HUD.screenArrange))
-    setBtn(w.Container,"Контейнер "..(f.container or 1).."  v")
-    setBtn(w.Form,(f.name or ("Панель "..HUD.screenIndex)).."  v")
+    local current=HUD.screenIndex==0 and HUD.screenContainer or f.container or 1
+    HUD.screenContainer=current
+    setBtn(w.Container,"Контейнер "..current.."  v")
+    setBtn(w.Form,(f.name or ("Панель "..(HUD.screenPanelNumbers[HUD.screenIndex] or 1))).."  v")
     setBtn(w.PanelOn,f.enabled==false and "Панель: выкл" or "Панель: вкл")
     setBtn(w.Direction,HUD.screenDirections[f.direction or 1])
     local d=HUD.screenDraft
@@ -6216,14 +6963,13 @@ function HUD.renderScreenSettings()
     end
     for _,entry in ipairs(HUD.filterLabels) do paintBlueCheck(w.checks[entry[1]],HUD.ruleFilters(d)[entry[1]]==true,true) end
     local nodes={}
-    local current=HUD.screenIndex==0 and HUD.screenContainer or f.container or 1
     for c=1,settings.screenContainers do
-        if not settings.screenForms["removed"..c] then nodes[#nodes+1]={caption="Контейнер "..c,container=c} end
+        nodes[#nodes+1]={caption="Контейнер "..c,container=c}
         if current==c then
-            for id=1,settings.screenFormCount do
+            for _,id in ipairs(HUD.screenPanelIds) do
                 local form=HUD.screenForm(id)
-                if not form.deleted and (form.container or 1)==c then
-                    nodes[#nodes+1]={caption=form.name or "Панель "..id,form=id}
+                if (form.container or 1)==c then
+                    nodes[#nodes+1]={caption=form.name or "Панель "..HUD.screenPanelNumbers[id],form=id}
                     if id==HUD.screenIndex then
                         local names={}
                         for name,rule in pairs(settings.screenBuffRules) do
@@ -6262,7 +7008,8 @@ function HUD.renderScreenSettings()
     w.formBody:Show(not effect and HUD.screenMode~="container")
     w.effectBody:Show(effect)
     w.containerInfo:Show(HUD.screenMode=="container")
-    setTxt(w.containerInfo,"Контейнер "..current.."  /  Добавьте панель или выберите её слева.")
+    setTxt(w.containerInfo,current>0 and ("Контейнер "..current.."  /  Добавьте панель или выберите её слева.")
+        or "Нажмите «Добавить», чтобы создать первый контейнер.")
 
 end
 function HUD.settingsModuleDisabled()
@@ -6344,7 +7091,7 @@ local function renderSettings()
     local drPage=(HUD.page=="Diminishing")
     local listPage=HUD.page=="Effects" or HUD.page=="Alerts" or HUD.page=="Cooldowns"
     local targetCooldowns=HUD.page=="Cooldowns" and HUD.settingsContext=="target"
-    HUD.widgets.hint:Show(HUD.page~="ScreenBuffs" and HUD.page~="Accept" and HUD.page~="Sounds" and not targetCooldowns and not overviewPage and not drPage and HUD.page~="Encyclopedia" and HUD.page~="Filters")
+    HUD.widgets.hint:Show(HUD.page~="Notices" and HUD.page~="ScreenBuffs" and HUD.page~="Accept" and HUD.page~="Sounds" and not targetCooldowns and not overviewPage and not drPage and HUD.page~="Encyclopedia" and HUD.page~="Filters")
     local mobCooldowns=HUD.targetProfile=="mob"
     local playersTab=HUD.widgets.overviewCategory.enemy
     local mobsTab=HUD.widgets.overviewCategory.mob
@@ -6473,6 +7220,7 @@ local function renderSettings()
             paintBlueCheck(check,settings.petBlockedClasses[key]==true,true)
         end
     end
+    HUD.renderNotices()
     HUD.renderSounds()
     for _,w in ipairs(HUD.widgets.shareControls or {}) do w:Show(sharePage) end
     for _,w in ipairs(HUD.widgets.markControls or {}) do w:Show(markPage) end
@@ -6502,6 +7250,7 @@ local function renderSettings()
     HUD.renderAssignmentPicker()
     local itemPage=HUD.page=="Items"
     HUD.itemOverlaySettings:Show(itemPage)
+    HUD.inspectLabel:Show(itemPage and settings.itemOverlayEnabled)
     setBtn(HUD.itemOverlaySwitch,settings.itemOverlayEnabled and "Скрыть подписи предметов" or "Показать подписи предметов")
     if itemPage then HUD.widgets.hint:Show(false) end
     for _,field in ipairs(HUD.itemOverlayFields) do
@@ -7718,6 +8467,8 @@ local function createSettingsUI()
         w.preview=button(root,"hud_BuildPreview","",8,304,205,31)
         w.delete=button(root,"hud_BuildDelete","Удалить билд",219,304,158,31)
         w.export=button(root,"hud_BuildExport","Alloder.pro",384,304,172,31)
+        w.undo=button(root,"hud_BuildUndoBars","Отменить восстановление кнопок",8,269,550,28)
+        w.undo:Show(false)
         w.exportBox=make(root,"EdtShare","hud_BuildExportBox",8,269,550,28)
         w.exportBox:Show(false)
         w.selectMenu=panel(root,"hud_BuildSelectMenu",8,201,550,290,theme.window)
@@ -7793,6 +8544,7 @@ local function createSettingsUI()
         HUD.petChecks[entry[1]]=blueCheck(HUD.petPanel,"hud_PetClass_"..entry[1],"",12,y,23)
         label(HUD.petPanel,"hud_PetClassLabel"..i,entry[2],45,y,495,24)
     end
+    HUD.createNotices(theme)
     HUD.soundPanel=panel(HUD.settingsBody,"hud_SoundPanel",17,90,566,610,theme.surface)
     local sp=HUD.soundPanel
     label(sp,"hud_SoundCaption","Название способности или эффекта",12,10,530,25)
@@ -7861,6 +8613,7 @@ local function createSettingsUI()
     HUD.widgets.markPreview=addMark(label(HUD.settingsBody,"hud_MarkPreviewInfo","",17,555,560,63))
     local itemPanel=panel(HUD.settingsBody,"hud_ItemOverlaySettings",17,92,566,270,theme.surface)
     HUD.itemOverlaySettings=itemPanel
+    HUD.inspectLabel=label(itemPanel,"hud_InspectEquipmentStatus","",12,230,542,26)
     HUD.itemOverlaySwitch=button(itemPanel,"hud_ItemOverlayToggle","",12,10,542,32)
     for i,field in ipairs(HUD.itemOverlayFields) do
         local y=55+(i-1)*35
@@ -8200,8 +8953,11 @@ local function setSettingsVisible(open)
     else
         HUD.encyclopediaAddOpen=false
         HUD.assignmentPicker=nil
+        HUD.stopScreenArrange()
     end
+    if not open and HUD.noticeUI then HUD.noticeUI.menu:Show(false) end
     HUD.settingsFrame:Show(open)
+    HUD.drawNotices()
     HUD.dragPreviewOn=true
     refreshDragPermission()
     if HUD.groupFrame then
@@ -8451,6 +9207,9 @@ local function onButton(p)
             renderEnemyRoster()
         elseif module=="mark" then
             refreshTargetMark()
+        elseif module=="notices" then
+            HUD.noticeQueue={};HUD.noticeSeen={}
+            HUD.syncNoticeUnits()
         elseif module=="screen" then
             HUD.drawScreenBuffs()
         end
@@ -8469,7 +9228,7 @@ local function onButton(p)
         if sb=="Add" then HUD.screenMenu=not HUD.screenMenu
         elseif node and not key and sb:match("^Del") then
             local removed={}
-            for i=1,settings.screenFormCount do
+            for _,i in ipairs(HUD.screenPanelIds) do
                 local form=HUD.screenForm(i)
                 if i==node.form or (form.container or 1)==node.container then
                     removed[i]=true
@@ -8479,13 +9238,11 @@ local function onButton(p)
             for id,rule in pairs(settings.screenBuffRules) do
                 if removed[rule.form] then settings.screenBuffRules[id]=nil;HUD.screenCooldowns[id]=nil end
             end
-            if node.container then settings.screenForms["removed"..node.container]=true end
-            if removed[HUD.screenIndex] or node.container==HUD.screenContainer then
-                local container=node.container and 0 or (HUD.screenForm(HUD.screenIndex).container or 1)
-                if container==0 then
-                    for c=1,settings.screenContainers do if not settings.screenForms["removed"..c] then container=c;break end end
-                end
-                HUD.selectScreenContainer(container)
+            local selected=removed[HUD.screenIndex] or node.container==HUD.screenContainer
+            HUD.reindexScreenTree(node.container)
+            if selected then
+                HUD.selectScreenContainer(node.container and math.min(node.container,settings.screenContainers)
+                    or HUD.screenContainer)
             end
             dirty=true
         elseif node and node.form then HUD.screenIndex=node.form;HUD.screenMode="panel";HUD.screenSelection=nil
@@ -8510,23 +9267,33 @@ local function onButton(p)
         elseif sb=="Precise" then settings.screenPreciseNames=not settings.screenPreciseNames;dirty=true
         elseif sb=="Arrange" then HUD.screenArrange=not HUD.screenArrange
         elseif sb=="NewContainer" or sb=="NewForm" then
-            local container=HUD.screenIndex==0 and HUD.screenContainer or HUD.screenForm(HUD.screenIndex).container or 1
-            if sb=="NewContainer" then settings.screenContainers=settings.screenContainers+1;container=settings.screenContainers end
-            settings.screenFormCount=settings.screenFormCount+1
+            local container=HUD.screenContainer
+            if sb=="NewContainer" then
+                settings.screenContainers=settings.screenContainers+1
+                container=settings.screenContainers
+            elseif not container or container==0 then return end
+            repeat
+                settings.screenFormCount=settings.screenFormCount+1
+            until not settings.screenForms["form"..settings.screenFormCount]
             HUD.screenMenu=false;HUD.screenMode=sb=="NewContainer" and "container" or "panel"
             HUD.screenIndex=settings.screenFormCount
+            HUD.screenSelection=nil
             local f=HUD.screenForm(HUD.screenIndex)
             f.container=container;settings.screenForms["form"..HUD.screenIndex]=f
+            HUD.reindexScreenTree()
             HUD.screenPage=0;dirty=true
         elseif sb=="Form" or sb=="Container" then
-            local c=HUD.screenForm(HUD.screenIndex).container or 1
+            if settings.screenContainers==0 then return end
+            local c=HUD.screenContainer
             if sb=="Container" then c=c%settings.screenContainers+1 end
-            for n=1,settings.screenFormCount do
-                local i=(HUD.screenIndex+n-1)%settings.screenFormCount+1
+            local index=HUD.screenPanelNumbers[HUD.screenIndex] or 0
+            for n=1,#HUD.screenPanelIds do
+                local i=HUD.screenPanelIds[(index+n-1)%#HUD.screenPanelIds+1]
                 if (HUD.screenForm(i).container or 1)==c then HUD.screenIndex=i;break end
             end
             HUD.screenPage=0
         elseif sb=="NewBuff" then
+            if not HUD.screenPanelNumbers[HUD.screenIndex] then return end
             HUD.screenMenu=false;HUD.screenMode="effect";HUD.screenSelection=nil
             HUD.screenDraft={timer=true,stacks=true}
             for field,value in pairs({cooldown=0,blinkMs=300,red=255,green=255,blue=255,alpha=40}) do w[field]:SetText(ws(tostring(value))) end
@@ -8559,6 +9326,7 @@ local function onButton(p)
         elseif sb=="Prev" then HUD.screenPage=math.max(0,HUD.screenPage-1)
         elseif sb=="Next" then HUD.screenPage=HUD.screenPage+1
         elseif sb=="Save" then
+            if not HUD.screenPanelNumbers[HUD.screenIndex] then return end
             local buff=settings.screenPreciseNames and HUD.screenPlainName(w.input:GetText()) or HUD.Encyclopedia.PlainName(clean(w.input:GetText()))
             if not buff and not HUD.ruleFilters(d).Named then buff="Любой эффект" end
             if buff then
@@ -8662,6 +9430,9 @@ local function onButton(p)
             HUD.renderAccept()
             return
         end
+    end
+    if HUD.page=="Notices" and name:match("^hud_Notice") then
+        HUD.noticeClick(name:sub(11));return
     end
     if HUD.page=="Sounds" and name:match("^hud_Sound") then
         HUD.soundStatus=nil
@@ -9577,15 +10348,17 @@ local function init()
     HUD.refreshItemOverlays=safeUI(HUD.updateItemOverlays,"item_overlay")
     common.RegisterEventHandler(safeUI(function(event)
         local window=event and event.widget
-        if settings.itemOverlayEnabled and HUD.itemOverlayWindows and HUD.itemOverlayWindows[window]
-            and window:IsVisibleEx() then
+        if settings.itemOverlayEnabled and window and HUD.itemOverlayWindows
+            and window:IsValid() and HUD.itemOverlayWindows[window:GetInstanceId()] then
             HUD.updateItemOverlays()
         end
     end,"item_overlay"),"EVENT_WIDGET_SHOW_CHANGED")
     local refreshInspectedItems=safeUI(function()
         if settings.itemOverlayEnabled then HUD.updateItemOverlays() end
     end,"item_overlay")
-    for _,event in ipairs({"EVENT_INSPECT_STARTED","EVENT_INSPECT_FINISHED","EVENT_UNIT_EQUIPMENT_CHANGED"}) do
+    for _,event in ipairs({"EVENT_INSPECT_STARTED","EVENT_INSPECT_FINISHED","EVENT_UNIT_EQUIPMENT_CHANGED",
+        "EVENT_EQUIPMENT_ACTIVE_PRESET_CHANGED","EVENT_DEPOSITE_BOX_CHANGED","EVENT_AUCTION_SEARCH_RESULT",
+        "EVENT_AUCTION_UPDATE_RESULT","EVENT_ITEMS_EXCHANGE_OFFER_ITEMS_CHANGED"}) do
         common.RegisterEventHandler(refreshInspectedItems,event)
     end
     if settings.itemOverlayEnabled then HUD.refreshItemOverlays() end
@@ -9595,6 +10368,8 @@ local function init()
     for _,eventName in ipairs({"EVENT_OBJECT_BUFF_ADDED","EVENT_OBJECT_BUFF_REMOVED",
         "EVENT_OBJECT_BUFF_CHANGED"}) do
         common.RegisterEventHandler(safeUI(onBuffChanged,"effect"),eventName)
+        local removed=eventName=="EVENT_OBJECT_BUFF_REMOVED"
+        common.RegisterEventHandler(safeUI(function(e) HUD.noticeEvent(e,removed) end,"notice"),eventName)
     end
     for _,e in ipairs({ "EVENT_GROUP_APPEARED", "EVENT_GROUP_DISAPPEARED",
         "EVENT_GROUP_MEMBER_ADDED", "EVENT_GROUP_MEMBER_REMOVED", "EVENT_GROUP_MEMBER_CHANGED",
@@ -9603,6 +10378,13 @@ local function init()
         "EVENT_UNITS_CHANGED" }) do
         common.RegisterEventHandler(safeUI(drawRoster,"roster"),e)
     end
+    common.RegisterEventHandler(safeUI(function()
+        HUD.noticeQueue={};HUD.noticeSeen={}
+        HUD.drawNotices()
+        HUD.syncNoticeUnits()
+    end,"notice_map"),"EVENT_AVATAR_MAP_CHANGED")
+    common.RegisterEventHandler(safeUI(HUD.syncNoticeUnits,"notice_units"),"EVENT_UNITS_CHANGED")
+    HUD.syncNoticeUnits()
     common.RegisterEventHandler(safeUI(renderEnemyRoster,"enemy_roster"),"EVENT_UNITS_CHANGED")
     common.RegisterEventHandler(safeUI(HUD.checkPetTarget,"pet_target"),"EVENT_AVATAR_TARGET_CHANGED")
     HUD.checkPetTarget()
