@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>380</binaryFileSize>
-	<binaryFile href="druid.(UITexture).bin" />
+	<binaryFile href="Druid.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="druid.tga" />

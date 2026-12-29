@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>354</binaryFileSize>
-	<binaryFile href="psionic.(UITexture).bin" />
+	<binaryFile href="Psionic.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="psionic.tga" />

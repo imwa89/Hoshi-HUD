@@ -2,5 +2,9 @@
 <WidgetButton>
 	<Name>SliderButton</Name>
 	<Placement><X><Size>16</Size></X><Y><Size>40</Size></Y></Placement>
-	<Variants><Item><StateNormal><LayerMain href="../aoui/ScrollBars/Textures/ScrollThumb.(WidgetLayerSimpleTexture).xdb" /></StateNormal></Item></Variants>
+	<Variants><Item>
+		<StateNormal><LayerMain href="../Hoshi/Thumb.(WidgetLayerTiledTexture).xdb"/></StateNormal>
+		<StateHighlighted><LayerMain href="../Hoshi/ThumbHot.(WidgetLayerTiledTexture).xdb"/></StateHighlighted>
+		<StatePushed><LayerMain href="../Hoshi/ThumbHot.(WidgetLayerTiledTexture).xdb"/></StatePushed>
+	</Item></Variants>
 </WidgetButton>

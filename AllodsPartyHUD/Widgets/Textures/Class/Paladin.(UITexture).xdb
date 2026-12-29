@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>376</binaryFileSize>
-	<binaryFile href="paladin.(UITexture).bin" />
+	<binaryFile href="Paladin.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="paladin.tga" />

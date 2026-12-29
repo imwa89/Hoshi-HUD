@@ -8,10 +8,10 @@
 	<Variants>
 		<Item>
 			<PushedOffset x="0" y="1" />
-			<StateNormal><LayerMain href="../kit/BtnBrown2N.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/FmtLaunchBB.txt" /></StateNormal>
-			<StateHighlighted><LayerMain href="../kit/BtnBrown2H.(WidgetLayerTiledTexture).xdb" /></StateHighlighted>
-			<StatePushed><LayerMain href="../kit/BtnBrown2P.(WidgetLayerTiledTexture).xdb" /></StatePushed>
-			<StateDisabled><LayerMain href="../kit/BtnBrown2P.(WidgetLayerTiledTexture).xdb" /></StateDisabled>
+			<StateNormal><LayerMain href="../Hoshi/Active.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/FmtLaunchBB.txt" /></StateNormal>
+			<StateHighlighted><LayerMain href="../Hoshi/ActiveHot.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/FmtLaunchBB.txt" /></StateHighlighted>
+			<StatePushed><LayerMain href="../Hoshi/Pressed.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/FmtLaunchBB.txt" /></StatePushed>
+			<StateDisabled><LayerMain href="../Hoshi/Disabled.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/HoshiDim.txt" /></StateDisabled>
 			<Reaction>button_click</Reaction>
 			<ReactionRightClick>executeRightClick</ReactionRightClick>
 			<ReactionOnUp>true</ReactionOnUp>

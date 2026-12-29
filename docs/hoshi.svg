@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="270" viewBox="0 0 1200 270" role="img" aria-labelledby="name description">
+  <title id="name">Hoshi HUD</title>
+  <desc id="description">Аддон для Аллодов Онлайн. Рейд, цели и эффекты.</desc>
+  <defs>
+    <linearGradient id="space" x2="1" y2=".6">
+      <stop stop-color="#122434"/><stop offset="1" stop-color="#09131f"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#28b5b4" stop-opacity=".24"/><stop offset="1" stop-color="#28b5b4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="light" x2=".7" y2=".9">
+      <stop stop-color="#efffff"/><stop offset="1" stop-color="#54d9c6"/>
+    </linearGradient>
+    <linearGradient id="hp">
+      <stop stop-color="#3dc9b3"/><stop offset="1" stop-color="#8ff6d9"/>
+    </linearGradient>
+    <linearGradient id="mana">
+      <stop stop-color="#508bd1"/><stop offset="1" stop-color="#93d4ff"/>
+    </linearGradient>
+    <linearGradient id="gold">
+      <stop stop-color="#ec9853"/><stop offset="1" stop-color="#ffd993"/>
+    </linearGradient>
+    <g id="row">
+      <rect width="286" height="42" rx="8" fill="#192c3c" stroke="#304758"/>
+      <rect x="7" y="6" width="30" height="30" rx="5" fill="#0c1a28"/>
+      <rect x="49" y="16" width="220" height="10" rx="5" fill="#091622"/>
+    </g>
+    <path id="spark" d="M0 -7L1.7 -1.7 7 0 1.7 1.7 0 7 -1.7 1.7 -7 0 -1.7 -1.7Z"/>
+  </defs>
+  <rect x="1" y="1" width="1198" height="268" rx="22" fill="url(#space)" stroke="#2b4656" stroke-width="2"/>
+  <ellipse cx="153" cy="135" rx="250" ry="134" fill="url(#aura)"/>
+  <ellipse cx="937" cy="135" rx="248" ry="134" fill="url(#aura)"/>
+  <g stroke="#51939c" stroke-width="1" opacity=".28" fill="none">
+    <path d="M639 212l75 -31 36 -82 94 -41 44 31 130 -49 63 84 78 -46"/>
+    <path d="M710 34l40 65 26 97 108 41 138 -46 106 40"/>
+    <circle cx="943" cy="135" r="119" stroke-dasharray="2 7"/>
+    <circle cx="943" cy="135" r="104"/>
+  </g>
+  <g fill="#89cbcf">
+    <circle cx="639" cy="212" r="2"/><circle cx="714" cy="181" r="3"/>
+    <circle cx="710" cy="34" r="2"/><circle cx="844" cy="58" r="3"/>
+    <circle cx="1018" cy="40" r="3"/><circle cx="1159" cy="78" r="2"/>
+    <circle cx="884" cy="237" r="2"/><circle cx="1128" cy="231" r="2"/>
+    <use href="#spark" x="750" y="99"/><use href="#spark" x="1114" y="65"/>
+    <use href="#spark" x="776" y="196"/>
+  </g>
+  <g transform="translate(125 135)">
+    <circle r="67" fill="none" stroke="#356973" stroke-width="2"/>
+    <circle r="75" fill="none" stroke="#68e5ce" stroke-width="2" stroke-dasharray="39 78.81" transform="rotate(-15)"/>
+    <path d="M0 -84L16 -16 83 0 16 16 0 84 -16 16 -83 0 -16 -16Z" fill="url(#light)"/>
+    <path d="M0 -39L10 -10 39 0 10 10 0 39 -10 10 -39 0 -10 -10Z" fill="#112c3c"/>
+    <path d="M0 -15L5 -5 15 0 5 5 0 15 -5 5 -15 0 -5 -5Z" fill="#b9fff0"/>
+    <path d="M-50 -50l30 17 4 17 -17 -4Zm100 0l-30 17 -4 17 17 -4Zm-100 100l30 -17 4 -17 -17 4Zm100 0l-30 -17 -4 -17 17 4Z" fill="#52abaf"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="243" y="81" font-size="18" font-weight="600" letter-spacing="4" fill="#83d8ce">АЛЛОДЫ ОНЛАЙН</text>
+    <text x="238" y="159" font-size="78" font-weight="700" letter-spacing="-2" fill="#f3f8fc">Hoshi <tspan fill="#77ead1">HUD</tspan></text>
+    <text x="243" y="204" font-size="24" fill="#c2d5e0">Рейд · Цели · Эффекты</text>
+  </g>
+  <g transform="translate(803 60)">
+    <use href="#row"/>
+    <rect x="49" y="16" width="201" height="10" rx="5" fill="url(#hp)"/>
+    <path d="M22 10l10 4v7q0 7-10 12-10-5-10-12v-7Z" stroke="#73ebd2" fill="none" stroke-width="2.4"/>
+    <path d="M22 15v12" stroke="#73ebd2" stroke-width="2"/>
+  </g>
+  <g transform="translate(825 114)">
+    <use href="#row"/>
+    <rect x="49" y="16" width="144" height="10" rx="5" fill="url(#mana)"/>
+    <path d="M18 10h8v7h7v8h-7v7h-8v-7h-7v-8h7Z" fill="#8fc8ff"/>
+  </g>
+  <g transform="translate(803 168)">
+    <use href="#row"/>
+    <rect x="49" y="16" width="169" height="10" rx="5" fill="url(#gold)"/>
+    <path d="M25 9L12 23h9l-3 10 14-15h-9Z" fill="#ffcc80"/>
+  </g>
+</svg>

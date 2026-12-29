@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WidgetButton>
+	<Name>HoshiFold</Name>
+	<IgnoreDblClick>true</IgnoreDblClick>
+	<reactionOnPointing>TM_BtnHover</reactionOnPointing>
+	<Placement><X><Size>24</Size></X><Y><Size>24</Size></Y></Placement>
+	<Variants>
+		<Item>
+			<PushedOffset x="0" y="1" />
+			<StateNormal><LayerMain href="../Hoshi/Fold.(WidgetLayerTiledTexture).xdb" /></StateNormal>
+			<StateHighlighted><LayerMain href="../Hoshi/FoldHot.(WidgetLayerTiledTexture).xdb" /></StateHighlighted>
+			<StatePushed><LayerMain href="../Hoshi/Fold.(WidgetLayerTiledTexture).xdb" /></StatePushed>
+			<StateDisabled><LayerMain href="../Hoshi/Disabled.(WidgetLayerTiledTexture).xdb" /></StateDisabled>
+			<Reaction>button_click</Reaction>
+			<ReactionRightClick>executeRightClick</ReactionRightClick>
+			<ReactionOnUp>true</ReactionOnUp>
+		</Item>
+		<Item>
+			<PushedOffset x="0" y="1" />
+			<StateNormal><LayerMain href="../Hoshi/Expand.(WidgetLayerTiledTexture).xdb" /></StateNormal>
+			<StateHighlighted><LayerMain href="../Hoshi/ExpandHot.(WidgetLayerTiledTexture).xdb" /></StateHighlighted>
+			<StatePushed><LayerMain href="../Hoshi/Expand.(WidgetLayerTiledTexture).xdb" /></StatePushed>
+			<StateDisabled><LayerMain href="../Hoshi/Disabled.(WidgetLayerTiledTexture).xdb" /></StateDisabled>
+			<Reaction>button_click</Reaction>
+			<ReactionRightClick>executeRightClick</ReactionRightClick>
+			<ReactionOnUp>true</ReactionOnUp>
+		</Item>
+	</Variants>
+	<TextStyle><Align>ALIGNY_MIDDLE</Align></TextStyle>
+</WidgetButton>

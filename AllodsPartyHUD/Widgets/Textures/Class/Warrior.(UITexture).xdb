@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>283</binaryFileSize>
-	<binaryFile href="warrior.(UITexture).bin" />
+	<binaryFile href="Warrior.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="warrior.tga" />

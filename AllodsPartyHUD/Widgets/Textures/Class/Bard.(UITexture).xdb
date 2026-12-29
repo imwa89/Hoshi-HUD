@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>328</binaryFileSize>
-	<binaryFile href="bard.(UITexture).bin" />
+	<binaryFile href="Bard.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="bard.tga" />

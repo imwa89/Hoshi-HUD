@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>339</binaryFileSize>
-	<binaryFile href="priest.(UITexture).bin" />
+	<binaryFile href="Priest.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="priest.tga" />

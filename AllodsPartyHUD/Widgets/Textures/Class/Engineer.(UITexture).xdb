@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>401</binaryFileSize>
-	<binaryFile href="engineer.(UITexture).bin" />
+	<binaryFile href="Engineer.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="engineer.tga" />

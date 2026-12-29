@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>257</binaryFileSize>
-	<binaryFile href="stalker.(UITexture).bin" />
+	<binaryFile href="Stalker.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="stalker.tga" />

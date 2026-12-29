@@ -2,10 +2,9 @@
 <WidgetButton>
     <Name>APHCDThumb</Name>
     <Placement><X><Size>16</Size></X><Y><Size>17</Size></Y></Placement>
-    <Variants>
-        <Item>
-            <StateNormal><LayerMain href="../kit/BtnBrown2H.(WidgetLayerTiledTexture).xdb"/></StateNormal>
-            <StateHighlighted><LayerMain href="../kit/BtnBrown2P.(WidgetLayerTiledTexture).xdb"/></StateHighlighted>
-        </Item>
-    </Variants>
+    <Variants><Item>
+		<StateNormal><LayerMain href="../Hoshi/Thumb.(WidgetLayerTiledTexture).xdb"/></StateNormal>
+		<StateHighlighted><LayerMain href="../Hoshi/ThumbHot.(WidgetLayerTiledTexture).xdb"/></StateHighlighted>
+		<StatePushed><LayerMain href="../Hoshi/ThumbHot.(WidgetLayerTiledTexture).xdb"/></StatePushed>
+	</Item></Variants>
 </WidgetButton>

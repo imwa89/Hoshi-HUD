@@ -13,6 +13,6 @@
 <Item><groupName>class</groupName><textures href="Widgets/Textures/Classes.xdb#xpointer(/UIRelatedTextures)"/></Item>
 <Item><groupName>mark</groupName><textures href="Widgets/Mark/Textures.(UIRelatedTextures).xdb#xpointer(/UIRelatedTextures)"/></Item>
 </texturesGroups>
-<userAddonInfo><name href="name.txt"/><description href="desc.txt"/><author>Community prototype</author><version>20076</version><apiVersion>-1</apiVersion><useCommonScripts>false</useCommonScripts></userAddonInfo>
+<userAddonInfo><name href="name.txt"/><description href="desc.txt"/><author>Community prototype</author><version>20100</version><apiVersion>-1</apiVersion><useCommonScripts>false</useCommonScripts></userAddonInfo>
 <localizedNameFileRef href="name.txt"/><localizedDescFileRef href="desc.txt"/>
 </UIAddon>

@@ -2,15 +2,16 @@
 <WidgetButton>
 	<Name>BtnBlood</Name>
 	<IgnoreDblClick>true</IgnoreDblClick>
+	<reactionOnPointing>TM_BtnHover</reactionOnPointing>
 	<TextTag>button_label</TextTag>
 	<Placement><X><Size>120</Size></X><Y><Size>28</Size></Y></Placement>
 	<Variants>
 		<Item>
 			<PushedOffset x="0" y="1" />
-			<StateNormal><LayerMain href="../kit/BtnBlood2N.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/FmtBtnTan.txt" /></StateNormal>
-			<StateHighlighted><LayerMain href="../kit/BtnBlood2H.(WidgetLayerTiledTexture).xdb" /></StateHighlighted>
-			<StatePushed><LayerMain href="../kit/BtnBlood2P.(WidgetLayerTiledTexture).xdb" /></StatePushed>
-			<StateDisabled><LayerMain href="../kit/BtnBlood2P.(WidgetLayerTiledTexture).xdb" /></StateDisabled>
+			<StateNormal><LayerMain href="../Hoshi/Danger.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/HoshiDanger.txt" /></StateNormal>
+			<StateHighlighted><LayerMain href="../Hoshi/DangerHot.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/HoshiDanger.txt" /></StateHighlighted>
+			<StatePushed><LayerMain href="../Hoshi/Pressed.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/HoshiDanger.txt" /></StatePushed>
+			<StateDisabled><LayerMain href="../Hoshi/Disabled.(WidgetLayerTiledTexture).xdb" /><FormatFileRef href="tex/HoshiDim.txt" /></StateDisabled>
 			<Reaction>button_click</Reaction>
 			<ReactionRightClick>executeRightClick</ReactionRightClick>
 			<ReactionOnUp>true</ReactionOnUp>

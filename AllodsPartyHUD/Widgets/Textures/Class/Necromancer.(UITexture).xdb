@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>361</binaryFileSize>
-	<binaryFile href="necromancer.(UITexture).bin" />
+	<binaryFile href="Necromancer.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="necromancer.tga" />

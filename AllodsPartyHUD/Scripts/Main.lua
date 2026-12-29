@@ -1,4 +1,4 @@
--- AllodsPartyHUD / experimental community addon v2.0.1
+-- Hoshi HUD 2.1.0 / AllodsPartyHUD
 -- Implemented against the Lua/XDB patterns in ControlChecker, TetraMeter and ADSC.
 -- The numeric ally shield display uses GetHealthInfo().additionalPercents,
 -- as in Universe. This is a percentage indicator, not verified absorption in HP.
@@ -476,7 +476,7 @@ local function diminishingBlinkVisible(clockMs)
     return (math.floor(clockMs/DR_BLINK_PERIOD_MS)%2)==0
 end
 
-local tabText = { Effects="ЭФФЕКТЫ", Buffs="БАФЫ", Debuffs="ДЕБАФЫ", Alerts="ТРЕВОГИ", Defenses="ЗАЩИТЫ", Shields="ЩИТЫ", Cooldowns="ОТКАТЫ", General="Панель", Share="ОБМЕН", TargetMark="МЕТКА", Overview="Панель", Layout="Макеты", Filters="Фильтры", Diminishing="Диминишинг", Encyclopedia="Список способностей" }
+local tabText = { Effects="Эффекты", Buffs="Бафы", Debuffs="Дебафы", Alerts="Тревоги", Defenses="Защиты", Shields="Щиты", Cooldowns="Откаты", General="Панель", Share="Обмен", TargetMark="Метка", Overview="Панель", Layout="Макеты", Filters="Фильтры", Diminishing="Диминишинг", Encyclopedia="Список способностей" }
 local dataText = { Buffs="trackedBuffs", Debuffs="trackedDebuffs", Alerts="alertBuffs", Defenses="defenses", Shields="shields", Cooldowns="cooldowns" }
 local COLORS = {
     window = { r=.075,g=.09,b=.13,a=.96 }, line = { r=.18,g=.23,b=.30,a=.90 },
@@ -1249,6 +1249,7 @@ function HUD.persistedAssignments(stored)
 end
 
 local function saveCfg()
+    HUD.cooldownIndex=nil
     local name=common.GetAddonName()
     local stored=userMods.GetGlobalConfigSection(name) or {}
     local current=HUD.assignmentSnapshot(settings)
@@ -1680,14 +1681,78 @@ local function short(t, limit)
     if #t > limit * 2 then return string.sub(t,1,limit * 2).."..." end
     return t
 end
+-- Keep state only for addon-owned controls. Native inventory cells, movable
+-- windows and editable text must always be read from the client.
+HUD.widgetState={}
+if type(rawget(_G,"setmetatable"))=="function" then
+    setmetatable(HUD.widgetState,{__mode="k"})
+end
+function HUD.widgetCache(w)
+    local state=HUD.widgetState[w]
+    if not state then
+        state={}
+        HUD.widgetState[w]=state
+    end
+    return state
+end
+function HUD.show(w,on)
+    local state=HUD.widgetCache(w)
+    on=not not on
+    if state.visible~=on then
+        w:Show(on)
+        state.visible=on
+    end
+end
+function HUD.tint(w,c)
+    local state=HUD.widgetCache(w)
+    if state.r==c.r and state.g==c.g and state.b==c.b and state.a==c.a then return end
+    w:SetBackgroundColor(c)
+    state.r,state.g,state.b,state.a=c.r,c.g,c.b,c.a
+end
+function HUD.texture(w,tex)
+    if not tex then return false end
+    local state=HUD.widgetCache(w)
+    if state.texture==tex then return true end
+    if not pcall(w.SetBackgroundTexture,w,tex) then return false end
+    state.texture=tex
+    return true
+end
 local function setTxt(w,t)
-    if w and w:IsValid() then w:SetVal("value", ws(tostring(t or ""))) end
+    if w and w:IsValid() then
+        local v=tostring(t or "")
+        local state=HUD.widgetCache(w)
+        if state.text~=v then
+            w:SetVal("value",ws(v))
+            state.text=v
+        end
+    end
 end
 local function setBtn(w,t)
-    if w and w:IsValid() then w:SetVal("button_label", ws(t)) end
+    if w and w:IsValid() then
+        local state=HUD.widgetCache(w)
+        if state.label~=t then
+            w:SetVal("button_label",ws(t))
+            state.label=t
+        end
+    end
+end
+function HUD.variant(w,value)
+    local state=HUD.widgetCache(w)
+    local v=value and 1 or 0
+    if state.variant~=v then
+        w:SetVariant(v)
+        state.variant=v
+    end
+end
+function HUD.toggleLabel(w,caption,enabled)
+    HUD.variant(w,enabled)
+    setBtn(w,caption..(enabled and ": вкл" or ": выкл"))
 end
 local function pos(w,x,y,width,height)
     local p = w:GetPlacementPlain()
+    if p.alignX==WIDGET_ALIGN_LOW and p.alignY==WIDGET_ALIGN_LOW and
+        p.posX==(x or 0) and p.posY==(y or 0) and p.highPosX==(x or 0) and p.highPosY==(y or 0)
+        and (not width or width==p.sizeX) and (not height or height==p.sizeY) then return end
     p.alignX = WIDGET_ALIGN_LOW; p.alignY = WIDGET_ALIGN_LOW
     p.posX = x or 0; p.highPosX = x or 0
     p.posY = y or 0; p.highPosY = y or 0
@@ -1696,9 +1761,15 @@ local function pos(w,x,y,width,height)
     w:SetPlacementPlain(p)
 end
 local function make(parent, tpl, name, x,y,w,h)
-    local base = mainForm:GetChildChecked(tpl, true)
-    if not base then return nil end
-    local child = parent:CreateChildByDesc(base:GetWidgetDesc())
+    HUD.descriptions=HUD.descriptions or {}
+    local desc=HUD.descriptions[tpl]
+    if not desc then
+        local base=mainForm:GetChildChecked(tpl,true)
+        if not base then return nil end
+        desc=base:GetWidgetDesc()
+        HUD.descriptions[tpl]=desc
+    end
+    local child=parent:CreateChildByDesc(desc)
     child:SetName(name)
     pos(child,x,y,w,h)
     child:Show(true)
@@ -1722,7 +1793,7 @@ local function cosmeticMove(widget,x,y,w,h)
 end
 local function cosmeticShow(widget,visible)
     if not widget then return end
-    pcall(function() widget:Show(visible==true) end)
+    pcall(HUD.show,widget,visible==true)
 end
 function HUD.createInvulnerabilityOutline(parent,prefix,tint)
     local result={}
@@ -1740,6 +1811,9 @@ function HUD.layoutInvulnerabilityOutline(parts,x,y,w,h,show)
     if type(parts)~="table" then return end
     x=tonumber(x) or 0; y=tonumber(y) or 0
     w=math.max(0,tonumber(w) or 0); h=math.max(0,tonumber(h) or 0)
+    local state=HUD.widgetCache(parts)
+    if state.x==x and state.y==y and state.w==w and state.h==h and state.on==show then return end
+    state.x,state.y,state.w,state.h,state.on=x,y,w,h,show
     local stroke=2
     cosmeticMove(parts.Top,x,y,w,stroke)
     cosmeticMove(parts.Bottom,x,y+math.max(0,h-stroke),w,stroke)
@@ -1749,7 +1823,11 @@ function HUD.layoutInvulnerabilityOutline(parts,x,y,w,h,show)
 end
 function HUD.setInvulnerabilityGlass(glass,w,h,show)
     if not glass then return end
-    cosmeticMove(glass,0,0,math.max(0,tonumber(w) or 0),math.max(0,tonumber(h) or 0))
+    local state=HUD.widgetCache(glass)
+    if state.w~=w or state.h~=h then
+        cosmeticMove(glass,0,0,math.max(0,tonumber(w) or 0),math.max(0,tonumber(h) or 0))
+        state.w,state.h=w,h
+    end
     cosmeticShow(glass,show)
 end
 local function label(parent,name,text,x,y,w,h)
@@ -1758,7 +1836,14 @@ local function label(parent,name,text,x,y,w,h)
     return t
 end
 local function button(parent,name,text,x,y,w,h)
-    local b=make(parent,"BtnBrown",name,x,y,w,h)
+    local style="BtnBrown"
+    if name:match("^hud_SideNav_") then style="HoshiNav"
+    elseif name:find("Delete",1,true) or name:find("Remove",1,true) or name=="hud_EncyForget" or name:match("^hud_SBDel%d+$") then
+        style="BtnBlood"
+    end
+    local b=make(parent,style,name,x,y,w,h)
+    if name=="hud_BuildApply" or name=="hud_StatApply" or name=="hud_SoundSave"
+        or name=="hud_EncySave" or name=="hud_NoticeSave" or name=="hud_SaveAssignments" then b:SetVariant(1) end
     setBtn(b,text)
     return b
 end
@@ -1843,6 +1928,54 @@ end
 function HUD.loadedUnit(id)
     return id and safeCall(object.IsExist,id) and safeCall(object.IsUnit,id)
 end
+-- One subscription per unit/event even when the same player is shown in
+-- several modules. Hiding a page must not unsubscribe the raid or notices.
+HUD.buffEvents={"EVENT_OBJECT_BUFF_REMOVED","EVENT_OBJECT_BUFF_CHANGED"}
+HUD.addedEvents={"EVENT_OBJECT_BUFF_ADDED"}
+HUD.healthEvents={"EVENT_OBJECT_HEALTH_CHANGED"}
+HUD.healthSubscribed={}
+HUD.addedSubscribed={}
+-- A frame, or a full fallback tick, needs at most one world-list read.
+function HUD.visibleUnits()
+    if HUD.worldList then return HUD.worldList end
+    local units=safeCall(avatar.GetUnitList) or {}
+    if HUD.inWorldBatch then HUD.worldList=units end
+    return units
+end
+function HUD.syncPersonalEvents()
+    if not common.EnablePersonalEvent or not common.DisablePersonalEvent then return end
+    local health,buffs={},{}
+    if settings.showGroup and not settings.groupCollapsed then
+        for id in pairs(HUD.byId) do health[id]=true end
+    end
+    for id in pairs(HUD.overviewById or {}) do health[id]=true end
+    for id in pairs(health) do buffs[id]=true end
+    for id in pairs(HUD.noticeUnits or {}) do buffs[id]=true end
+    for id in pairs(HUD.screenUnits or {}) do buffs[id]=true end
+    local function sync(active,wanted,events)
+        for id in pairs(active) do
+            if not wanted[id] then
+                for _,event in ipairs(events) do safeCall(common.DisablePersonalEvent,event,id) end
+                active[id]=nil
+            end
+        end
+        for id in pairs(wanted) do
+            if not active[id] then
+                for _,event in ipairs(events) do safeCall(common.EnablePersonalEvent,event,id) end
+                active[id]=true
+            end
+        end
+    end
+    sync(HUD.healthSubscribed,health,HUD.healthEvents)
+    sync(HUD.personalSubscribed,buffs,HUD.buffEvents)
+    -- A sound rule needs only the application event, even with both rosters off.
+    if HUD.soundParty then
+        for id in pairs(HUD.byId) do buffs[id]=true end
+    end
+    for id in pairs(HUD.soundUnits or {}) do buffs[id]=true end
+    sync(HUD.addedSubscribed,buffs,HUD.addedEvents)
+end
+
 local function syncRoster()
     local fresh = roster()
     local new, known={},{ }
@@ -1859,37 +1992,7 @@ local function syncRoster()
         end
     end
     HUD.roster=arrangeRaidMembers(new); HUD.byId=known
-    for id in pairs(HUD.buffOrder) do
-        if not known[id] then
-            HUD.buffOrder[id]=nil
-            HUD.buffTimerCache[id]=nil
-        end
-    end
-    -- Personal events only for current party: health/buff updates arrive without 1s polling.
-    local events={"EVENT_OBJECT_HEALTH_CHANGED","EVENT_OBJECT_BUFF_ADDED",
-        "EVENT_OBJECT_BUFF_REMOVED","EVENT_OBJECT_BUFF_CHANGED"}
-    if common.EnablePersonalEvent and common.DisablePersonalEvent then
-        for id in pairs(HUD.personalSubscribed) do
-            if not known[id] then
-                for _,eventName in ipairs(events) do
-                    if eventName=="EVENT_OBJECT_HEALTH_CHANGED" or not (HUD.noticeUnits and HUD.noticeUnits[id]) then
-                        pcall(common.DisablePersonalEvent,eventName,id)
-                    end
-                end
-                HUD.personalSubscribed[id]=nil
-            end
-        end
-        for id in pairs(known) do
-            if not HUD.personalSubscribed[id] then
-                for _,eventName in ipairs(events) do
-                    if eventName=="EVENT_OBJECT_HEALTH_CHANGED" or not (HUD.noticeUnits and HUD.noticeUnits[id]) then
-                        pcall(common.EnablePersonalEvent,eventName,id)
-                    end
-                end
-                HUD.personalSubscribed[id]=true
-            end
-        end
-    end
+    HUD.syncPersonalEvents()
 end
 -- Store database resource IDs in the shared client config. Instance buff IDs
 -- and live texture handles are only valid for the current session.
@@ -1921,9 +2024,25 @@ function HUD.screenPlainName(value)
     end
     return HUD.Encyclopedia.PlainName(raw)
 end
+-- A snapshot is shared between raid, overview and screen rules within
+-- a single update. Refresh once a second even on clients missing events.
+HUD.buffSnapshots={}
+HUD.buffVisited={}
+-- Buff events invalidate only the affected unit. The second timer supplies a
+-- full fallback refresh. Keep absolute time so a reused snapshot never adds time.
+function HUD.buffTime(effect)
+    if effect then
+        if effect.expires then return math.max(0,effect.expires-HUD.clockMs) end
+        return effect.remainingMs
+    end
+end
 local function getEffects(id,precise)
+    if not id or not safeCall(object.IsExist,id) then return {} end
+    local snapshot=HUD.fastTimerRunning and HUD.buffSnapshots[id]
+    precise=precise==true
+    if snapshot and snapshot[precise] then return snapshot[precise] end
     local found={}
-    if not id or not safeCall(object.IsExist,id) then return found end
+    HUD.buffVisited[id]=HUD.tick
     local order=HUD.buffOrder[id] or {}
     HUD.buffOrder[id]=order
     local cache=HUD.buffTimerCache[id] or {}
@@ -1944,15 +2063,22 @@ local function getEffects(id,precise)
         end
         if buffId then seenIds[buffId]=true end
         -- Universe uses remainingMs/durationMs plus GetBuffDynamicInfo for live remaining time.
-        local dynamic= safeCall(object.GetBuffDynamicInfo,buffId)
-        local rawMs=tonumber(dynamic and dynamic.remainingMs)
-        if not rawMs then rawMs=tonumber(b.remainingMs) end
+        -- Bulk GetBuffsInfo already includes live time and stacks on modern clients.
+        local rawMs=tonumber(b.remainingMs)
         local durationMs=tonumber(b.durationMs)
+        local dynamic
+        if not rawMs and durationMs~=0 and buffId then
+            dynamic=safeCall(object.GetBuffDynamicInfo,buffId)
+            if dynamic then
+                rawMs=tonumber(dynamic.remainingMs)
+                durationMs=tonumber(dynamic.durationMs) or durationMs
+            end
+        end
         local remainingMs
         if rawMs and rawMs>0 and (not durationMs or durationMs>0) then
             local previous=cache[buffId]
             local delta=previous and math.max(0,HUD.clockMs-(previous.atMs or 0)) or 0
-            if previous and delta>0 and rawMs>=previous.rawMs-25 then
+            if previous and math.abs(rawMs-previous.rawMs)<=25 then
                 -- Some clients return an unchanged snapshot; interpolate its expiry
                 -- using the 100ms UI clock instead of waiting for the next second.
                 remainingMs=math.max(0,previous.remainingMs-delta)
@@ -1960,16 +2086,17 @@ local function getEffects(id,precise)
                 remainingMs=rawMs
             end
             cache[buffId]={rawMs=rawMs,remainingMs=remainingMs,atMs=HUD.clockMs}
-        elseif rawMs then
-            remainingMs=math.max(0,rawMs)
+        else
+            -- Permanent effects can have both time fields set to zero.
+            if durationMs~=0 and rawMs then remainingMs=math.max(0,rawMs) end
             cache[buffId]=nil
         end
         found[name]={name=name,positive=b.isPositive,texture=b.texture,
-            stacks=b.stackCount or 1,buffId=buffId,producer=b.producer,
+            stacks=(dynamic and dynamic.stackCount) or b.stackCount or 1,buffId=buffId,producer=b.producer,
             groups=type(b.groups)=="table" and b.groups or {},
-            remainingMs=remainingMs,durationMs=durationMs,order=order[name]}
+            remainingMs=remainingMs,expires=remainingMs and HUD.clockMs+remainingMs,durationMs=durationMs,order=order[name]}
     end
-    local infos=safeCall(object.GetBuffsInfo,id,true,true)
+    local infos=snapshot and snapshot.infos or safeCall(object.GetBuffsInfo,id,true,true)
     if type(infos)=="table" then
         for buffId,b in pairs(infos) do push(buffId,b) end
     else
@@ -1977,8 +2104,19 @@ local function getEffects(id,precise)
             push(buffId,safeCall(object.GetBuffInfo,buffId))
         end
     end
-    for name in pairs(order) do if not seen[name] then order[name]=nil end end
+    -- Exact screen names may differ from the display names used by the raid.
+    -- Keep both indices and reuse the same client read for both parsing modes.
+    local other=snapshot and snapshot[not precise]
+    for name in pairs(order) do
+        if not seen[name] and not (other and other[name]) then order[name]=nil end
+    end
     for buffId in pairs(cache) do if not seenIds[buffId] then cache[buffId]=nil end end
+    if HUD.fastTimerRunning then
+        snapshot=snapshot or {}
+        snapshot[precise]=found
+        snapshot.infos=not other and settings.screenEnabled and settings.screenPreciseNames and infos or nil
+        HUD.buffSnapshots[id]=snapshot
+    end
     return found
 end
 local function findArmorEffect(effects)
@@ -2029,32 +2167,36 @@ renderTargetModeSelector=function()
     if not frame then return end
     local visible=(settings.showEnemyRoster==true)
     if not visible then
-        if popup then popup:Show(false) end
+        if popup then HUD.show(popup,false) end
         return
     end
     local mode=settings.rosterMode or "enemy"
     if HUD.overviewModeButton then
-        setBtn(HUD.overviewModeButton,HUD.targetModeMenuOpen and "X" or "...")
+        HUD.variant(HUD.overviewModeButton,HUD.targetModeMenuOpen)
     end
     if popup then
+        if not HUD.targetModeMenuOpen then HUD.show(popup,false);return end
         local half=math.floor((settings.overviewWidth-24)/2)
         pos(HUD.targetBuffFilter,4,137,half,31)
         pos(HUD.targetDebuffFilter,8+half,137,half,31)
-        setBtn(HUD.targetBuffFilter,settings.targetShowBuffs~=false and "Бафы +" or "Бафы -")
-        setBtn(HUD.targetDebuffFilter,settings.targetShowDebuffs~=false and "Дебафы +" or "Дебафы -")
+        HUD.variant(HUD.targetBuffFilter,settings.targetShowBuffs~=false)
+        setBtn(HUD.targetBuffFilter,"Бафы")
+        HUD.variant(HUD.targetDebuffFilter,settings.targetShowDebuffs~=false)
+        setBtn(HUD.targetDebuffFilter,"Дебафы")
         local ok,rect=pcall(function() return frame:GetPlacementPlain() end)
         if ok and rect then
             local x=tonumber(rect.posX) or 0
             local y=tonumber(rect.posY) or 0
             pos(popup,x+4,y+28,settings.overviewWidth-14,174)
         end
-        popup:Show(HUD.targetModeMenuOpen==true)
+        HUD.show(popup,HUD.targetModeMenuOpen==true)
         for _,kind in ipairs(ROSTER_MODES) do
             local btn=HUD.targetModeButtons and HUD.targetModeButtons[kind]
             if btn then
-                setBtn(btn,(mode==kind and "[+] " or "    ")..ROSTER_MODE_LABELS[kind])
+                HUD.variant(btn,mode==kind)
+                setBtn(btn,ROSTER_MODE_LABELS[kind])
                 pos(btn,4,3+(({enemy=1,ally=2,mob=3,spectator=4})[kind]-1)*33,settings.overviewWidth-22,31)
-                btn:Show(true)
+                HUD.show(btn,true)
             end
         end
     end
@@ -2083,9 +2225,9 @@ local function hideOverviewDR()
     for _,row in ipairs(HUD.enemyRosterRows or {}) do
         for _,slot in ipairs(row.diminishing or {}) do
             slot.drActive=false
-            slot.icon:Show(false)
-            slot.txt:Show(false)
-            slot.time:Show(false)
+            HUD.show(slot.icon,false)
+            HUD.show(slot.txt,false)
+            HUD.show(slot.time,false)
         end
     end
 end
@@ -2124,9 +2266,9 @@ local function positionOverviewDR()
             pos(slot.time,cellX,y+iconSize+1,cellW,HUD.DR_TIMER_HEIGHT)
             pos(slot.txt,x,y+iconSize-stageH,iconSize,stageH)
             local blinkVisible=not settings.drBlink or slot.drLevel~=3 or diminishingBlinkVisible(HUD.clockMs)
-            slot.icon:Show(blinkVisible)
-            slot.txt:Show(blinkVisible)
-            slot.time:Show(settings.drShowTimers and slot.lastTimeText~="")
+            HUD.show(slot.icon,blinkVisible)
+            HUD.show(slot.txt,blinkVisible)
+            HUD.show(slot.time,settings.drShowTimers and slot.lastTimeText~="")
         end
     end
 end
@@ -2150,21 +2292,453 @@ function HUD.targetAspect(effects)
 end
 function HUD.layoutOverviewHeader(width)
     pos(HUD.enemyRosterHeader,3,2,width-6,26)
-    pos(HUD.enemyRosterTitle,7,3,math.max(40,width-164),21)
-    pos(HUD.overviewModeButton,width-154,1,40,24)
-    pos(HUD.overviewLock,width-110,1,25,24)
-    pos(HUD.overviewSettings,width-80,1,25,24)
-    pos(HUD.overviewCollapse,width-51,1,40,24)
+    pos(HUD.enemyRosterTitle,7,3,math.max(40,width-136),21)
+    pos(HUD.overviewModeButton,width-121,1,24,24)
+    pos(HUD.overviewLock,width-93,1,24,24)
+    pos(HUD.overviewSettings,width-65,1,24,24)
+    pos(HUD.overviewCollapse,width-37,1,24,24)
 end
+-- Health notifications only change a few bars. Never rescan the world here.
+function HUD.paintOverviewVitals(row,e,mode,rowH,classIndent,barW)
+    local info=e.id and safeCall(object.GetHealthInfo,e.id)
+    -- Avoid inventing immunity in Preview. Only the live health flag
+    -- can turn the glass frame on. Mobs keep their normal red bar.
+    row.invulnerable=not e.preview and mode~="mob" and
+        type(info)=="table" and info.isInvulnerable==true
+    HUD.layoutInvulnerabilityOutline(row.invulnerabilityOutline,
+        classIndent,0,barW,rowH,row.invulnerable)
+    local hp=e.preview and e.hp or (type(info)=="table" and tonumber(info.valuePercents))
+    local shield=e.preview and e.shield or (type(info)=="table" and tonumber(info.additionalPercents))
+    local knownHp=type(hp)=="number"
+    hp=knownHp and math.max(0,math.min(100,hp)) or 0
+    shield=type(shield)=="number" and math.max(0,math.min(100,shield)) or 0
+    -- A shield uses only the thin top strip. Without shield the
+    -- coloured HP bar occupies the full height, edge to edge.
+    local hpOffset=(shield>0) and 5 or 0
+    local hpHeight=rowH-hpOffset
+    pos(row.hpBg,classIndent,hpOffset,barW,hpHeight)
+    HUD.setInvulnerabilityGlass(row.invulnerabilityGlass,barW,hpHeight,row.invulnerable)
+    pos(row.name,classIndent+6,hpOffset,math.max(30,barW-65),math.min(28,hpHeight))
+    pos(row.hpText,classIndent+barW-62,hpOffset,58,math.min(26,hpHeight))
+    setTxt(row.name,e.name~="" and e.name or "Цель")
+    setTxt(row.hpText,knownHp and (tostring(math.floor(hp+.5)).."%") or "—")
+    HUD.show(row.hpText,settings.overviewShowHpPercent==true)
+    local fillW=math.floor(barW*hp/100)
+    pos(row.hpFill,0,0,fillW,hpHeight)
+    -- The texture's alpha varies continuously across all 64 rows.
+    -- It is stretched to the actual HP height and clipped to fillW.
+    pos(row.hpGradient,0,0,fillW,hpHeight)
+    pos(row.shieldFill,0,0,math.floor(barW*shield/100),5)
+    HUD.show(row.shieldBg,shield>0)
+    HUD.show(row.shieldText,false)
+end
+
+function HUD.ensureOverviewSlots(row,i,buffs,cooldowns,withDR)
+    for k=#row.effects+1,buffs do
+        local slot={}
+        slot.icon=make(row.bg,"TM_Icon","hud_OverviewBuff"..i.."_"..k,198,9,22,22)
+        slot.icon:SetBackgroundColor({r=1,g=1,b=1,a=1})
+        slot.flash=panel(row.bg,"hud_OverviewBuffFlash"..i.."_"..k,198,9,22,22,COLORS.hidden)
+        slot.flash:SetPriority(2)
+        slot.flash:SetTransparentInput(true)
+        slot.timer=make(row.bg,"TM_DRTime","hud_OverviewBuffTime"..i.."_"..k,198,25,22,14)
+        slot.stack=make(row.bg,"TM_DRText","hud_OverviewBuffStack"..i.."_"..k,198,9,22,12)
+        slot.icon:SetTransparentInput(true)
+        slot.timer:SetTransparentInput(true)
+        slot.stack:SetTransparentInput(true)
+        HUD.show(slot.icon,false);HUD.show(slot.flash,false)
+        HUD.show(slot.timer,false);HUD.show(slot.stack,false)
+        row.effects[k]=slot
+    end
+    for k=#row.cds+1,cooldowns do
+        local ico=make(row.bg,"TM_Icon","hud_OverviewCDIcon"..i.."_"..k,0,0,20,20)
+        local txt=make(row.bg,"TM_TxtC","hud_OverviewCDTime"..i.."_"..k,0,0,20,20)
+        ico:SetTransparentInput(true);txt:SetTransparentInput(true)
+        HUD.show(ico,false);HUD.show(txt,false)
+        row.cds[k]={icon=ico,txt=txt}
+    end
+    if withDR and #row.diminishing==0 then
+        for k,kind in ipairs(DR_TYPES) do
+            -- Siblings of the overview window, positioned by layoutMiniBars.
+            local template="APHDR"..kind
+            local ico=make(mainForm,template,"hud_OverviewDR"..kind..i,0,0,14,14)
+            local txt=make(mainForm,"TM_DRText","hud_OverviewDRValue"..kind..i,0,0,16,10)
+            local time=make(mainForm,"TM_DRTime","hud_OverviewDRTime"..kind..i,0,0,16,10)
+            ico:SetTransparentInput(true);txt:SetTransparentInput(true);time:SetTransparentInput(true)
+            HUD.show(ico,false);HUD.show(txt,false);HUD.show(time,false)
+            row.diminishing[k]={icon=ico,txt=txt,time=time,expiresAtMs=nil,lastTimeText="",drActive=false}
+        end
+    end
+end
+function HUD.paintOverviewRow(row,i,e,mode,audience,W,rowH,step,selectedTarget)
+    local visible=e~=nil
+    if not visible and row.drVisible==false then return end
+    row.drVisible=visible
+    row.entry=nil
+    local contentW=W-9
+    -- Mob frames are intentionally icon-free. Keep only name/HP/shield.
+    local aspectOn=settings.overviewShowAspect==true and mode~="mob"
+    local classOn=not aspectOn and settings.overviewShowClass~=false and mode~="mob"
+    local identityOn=classOn or aspectOn
+    local armorOn=settings.overviewShowArmor and mode~="mob"
+    local classIconSize=math.min(rowH,settings.overviewClassIconSize or 20)
+    local armorIconSize=math.min(rowH,settings.overviewArmorIconSize or 17)
+    local railWidth=math.max(identityOn and classIconSize or 0,armorOn and armorIconSize or 0)
+    local beside=identityOn and armorOn and classIconSize+armorIconSize+1>rowH
+    if beside then railWidth=classIconSize+armorIconSize+2 end
+    local classIndent=(identityOn or armorOn) and math.max(30,railWidth+6) or 4
+    local barW=math.max(28,contentW-classIndent)
+    pos(row.bg,4,30+(i-1)*step,contentW,rowH)
+    -- Keep armor and class readable even in compact rows.
+    local railX=math.floor((classIndent-classIconSize)/2)
+    local armorX=math.floor((classIndent-armorIconSize)/2)
+    local classY=math.max(0,rowH-classIconSize)
+    local armorY=0
+    if beside then
+        railX,armorX=4+armorIconSize,2
+        classY,armorY=math.floor((rowH-classIconSize)/2),math.floor((rowH-armorIconSize)/2)
+    end
+    pos(row.class,railX,classY,classIconSize,classIconSize)
+    pos(row.aspectLabel,0,math.max(0,rowH-16),classIndent,16)
+    pos(row.armorFallback,armorX,armorY,armorIconSize,armorIconSize)
+    pos(row.armorIcon,armorX,armorY,armorIconSize,armorIconSize)
+    pos(row.shieldBg,classIndent,0,barW,5)
+    pos(row.click,0,0,contentW,rowH)
+    local outline=row.targetOutline
+    if outline then
+        local highlight=visible and e.id~=nil and e.id==selectedTarget
+        row.selected=highlight
+        pos(outline.Top,0,0,contentW,2)
+        pos(outline.Bottom,0,math.max(0,rowH-2),contentW,2)
+        pos(outline.Left,0,0,2,rowH)
+        pos(outline.Right,math.max(0,contentW-2),0,2,rowH)
+        for _,edge in pairs(outline) do HUD.show(edge,highlight) end
+    end
+    if not visible then
+        row.frameFlashColor=nil
+        row.invulnerable=false
+        HUD.layoutInvulnerabilityOutline(row.invulnerabilityOutline,0,0,0,0,false)
+        if row.invulnerabilityGlass then cosmeticShow(row.invulnerabilityGlass,false) end
+        HUD.show(row.armorIcon,false)
+        HUD.show(row.armorFallback,false)
+        for _,slot in ipairs(row.cds or {}) do HUD.show(slot.icon,false);HUD.show(slot.txt,false) end
+        for _,slot in ipairs(row.diminishing or {}) do
+            slot.drActive=false;slot.drLevel=nil;slot.expiresAtMs=nil;slot.lastTimeText=""
+            HUD.show(slot.icon,false);HUD.show(slot.txt,false);HUD.show(slot.time,false)
+        end
+    end
+    HUD.show(row.bg,visible)
+    HUD.show(row.click,visible and settings.overviewClickTarget==true)
+    if visible then
+        HUD.enemyRosterIDs[i]=e.id
+        row.entry=e
+        row.indent=classIndent
+        row.hpWidth=barW
+        row.overviewIndex=i
+        if e.id then HUD.overviewById[e.id]=row end
+        HUD.paintOverviewVitals(row,e,mode,rowH,classIndent,barW)
+        row.flashScope=overviewProfile(mode)
+        local cls=tostring(e.className or "UNKNOWN"):upper()
+        row.baseColor={r=0,g=0,b=0,a=0}
+        -- All NPC mobs get the same muted-red HP, regardless of class.
+        row.baseHpColor=e.isPet and color(CLASS_HEX.PET) or (mode=="mob" and color("#D8424B") or overviewForeground(cls))
+        local gradientTint=overviewGradientTint(settings.overviewGradient)
+        row.frameFlashColor=nil
+        HUD.tint(row.bg,row.baseColor)
+        -- Only the empty HP region is darkened; the filled HP uses the
+        -- BuffAnnounce-like class colour and a separate gradient control.
+        HUD.tint(row.hpBg,overviewEmptyHpColor(settings.overviewDarken))
+        HUD.tint(row.hpFill,row.baseHpColor)
+        HUD.tint(row.hpGradient,gradientTint)
+        local buffList={}
+        local observedEffects=nil
+        local armorBuff=nil
+        local armorActive=false
+        if e.preview then
+            -- Sample active armor on alternating preview units.
+            armorActive=(i%2==1)
+        end
+        if e.preview then
+            -- Preview displays the configured effect scope as well, so the
+            -- full-frame flash setting can be tested before entering PvP.
+            local previewScope=overviewProfile(mode)
+            local previewNames={}
+            for _,definition in ipairs({{"Buffs","buff"},{"Debuffs","debuff"}}) do
+                for name,enabled in pairs(settings[scopedEffectKey(definition[1],previewScope)] or {}) do
+                    if enabled and HUD.Encyclopedia.EffectBinding(settings,name,
+                        audience,definition[2])
+                        and not previewNames[name] then
+                        previewNames[name]=true
+                        buffList[#buffList+1]={name=name,kind=definition[2]}
+                    end
+                end
+            end
+            table.sort(buffList,function(a,b) return a.name<b.name end)
+        end
+        if e.id then
+            local good,effects=pcall(getEffects,e.id)
+            if good and type(effects)=="table" then
+                observedEffects=effects
+                local scope=overviewProfile(mode)
+                -- Separate from normal buff filtering: an armor indicator
+                -- must work even when the buff is not on the tracked list.
+                armorBuff=findArmorEffect(effects)
+                armorActive=(armorBuff~=nil)
+                for name,b in pairs(effects) do
+                    local positive=(b.positive==true)
+                    local page=positive and "Buffs" or "Debuffs"
+                    local listKey=scopedEffectKey(page,scope)
+                    if settings[listKey][name] and HUD.Encyclopedia.EffectBinding(settings,name,
+                        audience,positive and "buff" or "debuff") then
+                        buffList[#buffList+1]={name=name,kind=positive and "buff" or "debuff",texture=b.texture,
+                            order=b.order,remainingMs=HUD.buffTime(b),stacks=b.stacks or b.stackCount or 1}
+                    end
+                end
+                table.sort(buffList,function(a,b) return (a.order or 0)<(b.order or 0) end)
+            end
+        end
+        local aspect,texture
+        if aspectOn then
+            if e.preview then
+                aspect=HUD.targetAspects[i]
+            elseif observedEffects then
+                aspect,texture=HUD.targetAspect(observedEffects)
+            end
+        elseif classOn then
+            texture=classTextures[cls] or classTextures.UNKNOWN
+            if settings.overviewClassBuffMode and observedEffects then
+                local buff=observedEffects[settings.overviewClassBuffName]
+                if buff and buff.positive then
+                    texture=buff.texture or HUD.effectTextureCache[buff.name] or texture
+                end
+            end
+        end
+        local iconLoaded=HUD.texture(row.class,texture)
+        HUD.show(row.class,iconLoaded==true)
+        HUD.show(row.aspectLabel,aspect~=nil and iconLoaded~=true)
+        if aspect and iconLoaded~=true then setTxt(row.aspectLabel,aspect.label) end
+        -- The reserved armor slot is visible independently of class
+        -- and independent of effect visibility settings.
+        if settings.overviewShowArmor and mode~="mob" then
+            local armorTexture=armorBuff and (armorBuff.texture or HUD.effectTextureCache[armorBuff.name])
+            local loaded=HUD.texture(row.armorIcon,armorTexture)
+            HUD.show(row.armorIcon,loaded==true)
+            HUD.show(row.armorFallback,loaded~=true)
+            HUD.tint(row.armorFallback,armorActive
+                and {r=1,g=1,b=1,a=1} or {r=.50,g=.53,b=.58,a=.30})
+        else
+            HUD.show(row.armorIcon,false)
+            HUD.show(row.armorFallback,false)
+        end
+        for idx=#buffList,1,-1 do
+            local positive=buffList[idx].kind=="buff"
+            if (positive and settings.targetShowBuffs==false) or
+                (not positive and settings.targetShowDebuffs==false) then
+                table.remove(buffList,idx)
+            end
+        end
+        if observedEffects then
+            local scope=overviewProfile(mode)
+            if hasAlertEffect(observedEffects,scope) then
+                row.frameFlashColor=settings[liveAlertOption(scope,"Color")]
+            end
+        end
+        for _,b in ipairs(buffList) do
+            local scope=overviewProfile(mode)
+            local rule=getEffectFlashRule(b,scope)
+            if rule and rule.frameBlink then row.frameFlashColor=rule.color;break end
+        end
+        if row.frameFlashColor and flashPhaseFor(overviewProfile(mode)) then
+            HUD.tint(row.bg,color(row.frameFlashColor))
+            HUD.tint(row.hpFill,color(row.frameFlashColor))
+        end
+        local showDR=(mode~="mob") and settings.overviewShowDiminishing==true
+        local states=showDR and e.id and safeCall(object.GetDiminishingState,e.id) or nil
+        if showDR and (states or e.preview) and #row.diminishing==0 then HUD.ensureOverviewSlots(row,i,0,0,true) end
+        for k,slot in ipairs(row.diminishing or {}) do
+            local level=states and diminishingLevel(states,DR_TYPES[k]) or nil
+            -- Preview uses available stages for all four icon groups.
+            -- No simulated countdown is displayed.
+            if e.preview then level=((k-1)%3)+1 end
+            if level~=nil and not e.preview and e.id then
+                slot.expiresAtMs,slot.approximate=observeDiminishingLevel(
+                    e.id,DR_TYPES[k],level,HUD.clockMs)
+            else
+                slot.expiresAtMs=nil
+                slot.approximate=false
+            end
+            local active=showDR and settings.drKinds[DR_TYPES[k]]~=false and level~=nil and level>0
+            slot.drActive=active
+            slot.drLevel=active and level or nil
+            -- Preview must not show made-up countdown values.
+            local display=(active and not e.preview) and formatDiminishingRemaining(
+                slot.expiresAtMs and (slot.expiresAtMs-HUD.clockMs),slot.approximate) or ""
+            slot.lastTimeText=display
+            setTxt(slot.time,display)
+            if active then
+                HUD.tint(slot.icon,{r=1,g=1,b=1,a=1})
+                setTxt(slot.txt,DR_LABELS[level])
+            else
+                HUD.show(slot.icon,false);HUD.show(slot.txt,false);HUD.show(slot.time,false)
+            end
+        end
+        local activeCds={}
+        local rosterScope=overviewProfile(mode)
+        if mode=="spectator" and e.id then
+            rosterScope=e.hostile and "enemy" or "viewally"
+        end
+        local cdKey=overviewCooldownKey(mode)
+        local cdList=settings[cdKey]
+        for spell,cd in pairs(HUD.casts[castCacheKey(cdKey,e.id,e.name)] or {}) do
+            if cdList[spell] and cd.remaining and cd.remaining>0 then
+                activeCds[#activeCds+1]={spell=spell,icon=cd.icon,time=cd.remaining,order=cd.order or 0}
+            end
+        end
+        if e.preview then
+            local names={}
+            for spell,rule in pairs(cdList) do if rule then names[#names+1]=spell end end
+            table.sort(names,function(a,b) return HUD.cooldownComesFirst(cdKey,a,b,true) end)
+            for j=1,math.min(2,#names) do
+                activeCds[#activeCds+1]={spell=names[j],icon=classTextures[cls],time=18+j*12,order=j}
+            end
+        end
+        table.sort(activeCds,function(a,b) return HUD.cooldownComesFirst(cdKey,a.spell,b.spell,true) end)
+        -- Effect size is independent of party buffs and of cooldowns.
+        -- Clamp to the actual row height so enlarging doesn't overlap the next unit.
+        local iconSize=math.min(settings.overviewBuffIconSize,math.max(12,rowH-3))
+        local cdSize=settings.overviewCooldownIconSize
+        local buffGap=settings.overviewBuffIconGap
+        local cdGap=settings.overviewCooldownIconGap
+        local cdStep=cdSize+cdGap
+        local buffStep=iconSize+buffGap
+        local rightEdge=classIndent+barW-2
+        local cdCount=math.min(#activeCds,4)
+        local freeWidth=math.max(0,barW-9)
+        local fitBuffs=math.max(0,math.floor((freeWidth+buffGap)/buffStep))
+        local maxVisible=math.min(#buffList,6,settings.buffIconCount or 6,fitBuffs)
+        if #row.cds<cdCount or #row.effects<maxVisible then HUD.ensureOverviewSlots(row,i,maxVisible,cdCount,false) end
+        local leftLimit=classIndent+4
+        local leftCds=0
+        for k=1,cdCount do
+            if HUD.cooldownSide(cdKey,activeCds[k].spell)=="left" then leftCds=leftCds+1 end
+        end
+        local placedLeft,placedRight=0,0
+        for k,slot in ipairs(row.cds or {}) do
+            local cd=k<=cdCount and activeCds[k] or nil
+            if cd then
+                local iconX=0
+                if cd and HUD.cooldownSide(cdKey,cd.spell)=="left" then
+                    iconX=-6-cdSize-(leftCds-1-placedLeft)*cdStep
+                    placedLeft=placedLeft+1
+                elseif cd then
+                    iconX=contentW+6+placedRight*cdStep
+                    placedRight=placedRight+1
+                end
+                local iconY=math.max(0,math.floor((rowH-cdSize)/2))
+                pos(slot.icon,iconX,iconY,cdSize,cdSize)
+                pos(slot.txt,iconX,iconY,cdSize,cdSize)
+                local art=cd and cd.icon
+                local okArt=HUD.texture(slot.icon,art)
+                HUD.show(slot.icon,okArt==true)
+                HUD.show(slot.txt,cd~=nil)
+                setTxt(slot.txt,tostring(math.ceil(cd.time)).."с")
+            elseif slot.active~=false then
+                HUD.show(slot.icon,false);HUD.show(slot.txt,false)
+            end
+            slot.active=cd~=nil
+        end
+        local positions={}
+        local hasTop,hasBottom=false,false
+        for k=1,math.min(maxVisible,#buffList) do
+            local b=buffList[k]
+            local side=HUD.configuredEffectSide(b.name,b.kind=="debuff" and "Debuffs" or "Buffs",rosterScope,audience)
+            positions[k]=side
+            if HUD.effectPositions[side].top then hasTop=true else hasBottom=true end
+        end
+        if hasTop and hasBottom then
+            iconSize=math.min(iconSize,math.floor((rowH-5)/2))
+            buffStep=iconSize+buffGap
+        end
+        local placed={}
+        for k,slot in ipairs(row.effects) do
+            local b=k<=maxVisible and buffList[k] or nil
+            if b then
+                local artwork= (b.texture or HUD.effectTextureCache[b.name])
+                local loaded=HUD.texture(slot.icon,artwork)
+                local showIcon=(loaded==true)
+                local iconX=leftLimit
+                local side=positions[k] or "right"
+                local position=HUD.effectPositions[side]
+                do
+                    local offset=(placed[side] or 0)*buffStep
+                    if position.left then
+                        iconX=leftLimit+offset
+                    else
+                        iconX=rightEdge-iconSize-offset+2
+                    end
+                    placed[side]=(placed[side] or 0)+1
+                end
+                local iconY=position.top and 2 or rowH-iconSize-2
+                if iconX<leftLimit then showIcon=false end
+                local timerHeight=math.min(14,iconSize)
+                local timerY=iconY+iconSize-timerHeight
+                pos(slot.icon,iconX,iconY,iconSize,iconSize)
+                pos(slot.flash,iconX,iconY,iconSize,iconSize)
+                pos(slot.timer,iconX,timerY,iconSize,timerHeight)
+                pos(slot.stack,iconX,iconY,iconSize,math.min(12,iconSize))
+                HUD.show(slot.icon,showIcon)
+                local rule=showIcon and getEffectFlashRule(b,row.flashScope)
+                slot.flashEnabled=rule and rule.enabled==true
+                if slot.flashEnabled then
+                    local tint=color(rule.color)
+                    tint.a=.68
+                    HUD.tint(slot.flash,tint)
+                end
+                HUD.show(slot.flash,slot.flashEnabled==true and flashPhaseFor(row.flashScope))
+                local time=b and b.remainingMs and formatEffectTime(b.remainingMs,iconSize) or ""
+                local stacks=(b and (b.stacks or b.stackCount or 1)) or 1
+                slot.expiresAtMs=(showIcon and b and b.remainingMs and b.remainingMs>0) and (HUD.clockMs+b.remainingMs) or nil
+                slot.lastTimerText=time
+                setTxt(slot.timer,time)
+                setTxt(slot.stack,(showIcon and stacks and stacks>1) and tostring(stacks) or "")
+                HUD.show(slot.timer,showIcon and time~="")
+                HUD.show(slot.stack,showIcon and stacks and stacks>1)
+            elseif slot.active~=false then
+                HUD.show(slot.icon,false);HUD.show(slot.flash,false)
+                HUD.show(slot.timer,false);HUD.show(slot.stack,false)
+                slot.expiresAtMs=nil
+                slot.flashEnabled=false
+            end
+            slot.active=b~=nil
+        end
+    end
+end
+
+function HUD.refreshOverviewUnit(id,onlyVital)
+    local row=HUD.overviewById and HUD.overviewById[id]
+    if not row or not row.entry or row.entry.id~=id or not HUD.loadedUnit(id) then return end
+    local mode=settings.rosterMode or "enemy"
+    if onlyVital then
+        HUD.paintOverviewVitals(row,row.entry,mode,settings.overviewRowHeight,row.indent,row.hpWidth)
+    else
+        HUD.paintOverviewRow(row,row.overviewIndex,row.entry,mode,mode=="mob" and "mob" or "viewally",
+            settings.overviewWidth,settings.overviewRowHeight,HUD.overviewRowStep(),safeCall(avatar.GetTarget))
+        return true
+    end
+end
+
 renderEnemyRoster=function()
     local frame=HUD.enemyRosterFrame
     if not frame then return end
+    HUD.overviewById={}
+    HUD.enemyRosterIDs={}
     local shown=settings.showEnemyRoster==true
-    frame:Show(shown)
+    HUD.show(frame,shown)
     if not shown then
+        HUD.syncPersonalEvents()
         hideOverviewDR()
         HUD.targetModeMenuOpen=false
-        if HUD.targetModeMenu then HUD.targetModeMenu:Show(false) end
+        if HUD.targetModeMenu then HUD.show(HUD.targetModeMenu,false) end
         return
     end
     local mode=settings.rosterMode or "enemy"
@@ -2183,16 +2757,17 @@ renderEnemyRoster=function()
         end
     else
         local seen={}
-        local visibleUnits=safeCall(avatar.GetUnitList)
+        local ownId=safeCall(avatar.GetId)
+        local visibleUnits=HUD.visibleUnits()
         if type(visibleUnits)=="table" then
             for _,id in pairs(visibleUnits) do
                 if id and not seen[id] and HUD.loadedUnit(id) then
                     seen[id]=true
                     local isPlayer=safeCall(unit.IsPlayer,id)==true
-                    local isPet=safeCall(unit.IsPet,id)==true
+                    local isPet=not isPlayer and safeCall(unit.IsPet,id)==true
                     local hostile=safeCall(object.IsEnemy,id)==true
                     local include=(mode=="enemy" and isPlayer and hostile)
-                        or (mode=="ally" and isPlayer and not hostile and id~=safeCall(avatar.GetId))
+                        or (mode=="ally" and isPlayer and not hostile and id~=ownId)
                         or (mode=="mob" and not isPlayer)
                         or (mode=="spectator" and isPlayer)
                     -- Pets can be hidden independently of mobs/players.
@@ -2220,8 +2795,9 @@ renderEnemyRoster=function()
     HUD.overviewPage=math.min(math.max(HUD.overviewPage or 1,1),totalPages)
     local startIndex=(HUD.overviewPage-1)*size+1
     local visibleCount=math.min(size,math.max(0,#entries-startIndex+1))
-    if HUD.overviewCollapse then setBtn(HUD.overviewCollapse,settings.overviewCollapsed and ">" or "v") end
+    if HUD.overviewCollapse then HUD.variant(HUD.overviewCollapse,settings.overviewCollapsed) end
     if settings.overviewCollapsed then
+        HUD.syncPersonalEvents()
         hideOverviewDR()
         local W=settings.overviewWidth
         local rect=frame:GetPlacementPlain()
@@ -2230,11 +2806,11 @@ renderEnemyRoster=function()
         end
         HUD.layoutOverviewHeader(W)
         setTxt(HUD.enemyRosterTitle,ROSTER_MODE_LABELS[mode].." "..tostring(#entries))
-        for _,row in ipairs(HUD.enemyRosterRows or {}) do row.bg:Show(false) end
-        HUD.enemyRosterEmpty:Show(false)
-        if HUD.overviewPrev then HUD.overviewPrev:Show(false) end
-        if HUD.overviewNext then HUD.overviewNext:Show(false) end
-        if HUD.overviewPageText then HUD.overviewPageText:Show(false) end
+        for _,row in ipairs(HUD.enemyRosterRows or {}) do HUD.show(row.bg,false);row.entry=nil end
+        HUD.show(HUD.enemyRosterEmpty,false)
+        if HUD.overviewPrev then HUD.show(HUD.overviewPrev,false) end
+        if HUD.overviewNext then HUD.show(HUD.overviewNext,false) end
+        if HUD.overviewPageText then HUD.show(HUD.overviewPageText,false) end
         if renderTargetModeSelector then renderTargetModeSelector() end
         return
     end
@@ -2249,376 +2825,27 @@ renderEnemyRoster=function()
     end
     HUD.layoutOverviewHeader(W)
     pos(HUD.enemyRosterEmpty,8,34,W-16,1)
-    HUD.enemyRosterIDs={}
     setTxt(HUD.enemyRosterTitle,ROSTER_MODE_LABELS[mode].." "..tostring(#entries))
     if HUD.overviewPageText then
         setTxt(HUD.overviewPageText,tostring(HUD.overviewPage).."/"..tostring(totalPages))
-        HUD.overviewPageText:Show(totalPages>1)
+        HUD.show(HUD.overviewPageText,totalPages>1)
     end
     if HUD.overviewPrev then
         pos(HUD.overviewPrev,4,height-25,37,23)
-        HUD.overviewPrev:Show(totalPages>1)
+        HUD.show(HUD.overviewPrev,totalPages>1)
     end
     if HUD.overviewNext then
         pos(HUD.overviewNext,W-51,height-25,45,23)
-        HUD.overviewNext:Show(totalPages>1)
+        HUD.show(HUD.overviewNext,totalPages>1)
     end
     if HUD.overviewPageText then pos(HUD.overviewPageText,math.floor((W-65)/2),height-25,65,23) end
-    HUD.enemyRosterEmpty:Show(false)
+    HUD.show(HUD.enemyRosterEmpty,false)
     local selectedTarget=safeCall(avatar.GetTarget)
     for i,row in ipairs(HUD.enemyRosterRows) do
         local e=i<=size and entries[startIndex+i-1] or nil
-        local visible=e~=nil
-        row.drVisible=visible
-        local contentW=W-9
-        -- Mob frames are intentionally icon-free. Keep only name/HP/shield.
-        local aspectOn=settings.overviewShowAspect==true and mode~="mob"
-        local classOn=not aspectOn and settings.overviewShowClass~=false and mode~="mob"
-        local identityOn=classOn or aspectOn
-        local armorOn=settings.overviewShowArmor and mode~="mob"
-        local classIconSize=settings.overviewClassIconSize or 20
-        local armorIconSize=settings.overviewArmorIconSize or 17
-        local railWidth=math.max(identityOn and classIconSize or 0,armorOn and armorIconSize or 0)
-        local classIndent=(identityOn or armorOn) and math.max(30,railWidth+6) or 4
-        local barW=math.max(28,contentW-classIndent)
-        local barH=rowH
-        pos(row.bg,4,30+(i-1)*step,contentW,rowH)
-        -- Each image uses its own pixel size. No automatic scaling of HP/rows.
-        -- At a very small row height large icons can overlap; the user may
-        -- increase row height separately if they prefer more vertical space.
-        local railX=math.floor((classIndent-classIconSize)/2)
-        local armorX=math.floor((classIndent-armorIconSize)/2)
-        local classY=math.max(0,rowH-classIconSize)
-        pos(row.class,railX,classY,classIconSize,classIconSize)
-        pos(row.aspectLabel,0,math.max(0,rowH-16),classIndent,16)
-        pos(row.armorFallback,armorX,0,armorIconSize,armorIconSize)
-        pos(row.armorIcon,armorX,0,armorIconSize,armorIconSize)
-        pos(row.shieldBg,classIndent,0,barW,5)
-        pos(row.hpBg,classIndent,0,barW,barH)
-        pos(row.name,classIndent+6,0,math.max(30,barW-65),math.min(28,barH))
-        pos(row.hpText,classIndent+barW-62,0,58,math.min(26,barH))
-        pos(row.click,0,0,contentW,rowH)
-        local outline=row.targetOutline
-        if outline then
-            local highlight=visible and e.id~=nil and e.id==selectedTarget
-            pos(outline.Top,0,0,contentW,2)
-            pos(outline.Bottom,0,math.max(0,rowH-2),contentW,2)
-            pos(outline.Left,0,0,2,rowH)
-            pos(outline.Right,math.max(0,contentW-2),0,2,rowH)
-            for _,edge in pairs(outline) do edge:Show(highlight) end
-        end
-        if not visible then
-            row.frameFlashColor=nil
-            row.invulnerable=false
-            HUD.layoutInvulnerabilityOutline(row.invulnerabilityOutline,0,0,0,0,false)
-            if row.invulnerabilityGlass then cosmeticShow(row.invulnerabilityGlass,false) end
-            row.armorIcon:Show(false)
-            row.armorFallback:Show(false)
-            for _,slot in ipairs(row.cds or {}) do slot.icon:Show(false);slot.txt:Show(false) end
-            for _,slot in ipairs(row.diminishing or {}) do
-                slot.drActive=false;slot.drLevel=nil;slot.expiresAtMs=nil;slot.lastTimeText=""
-                slot.icon:Show(false);slot.txt:Show(false);slot.time:Show(false)
-            end
-        end
-        row.bg:Show(visible)
-        row.click:Show(visible and settings.overviewClickTarget==true)
-        if visible then
-            HUD.enemyRosterIDs[i]=e.id
-            local info=e.id and safeCall(object.GetHealthInfo,e.id)
-            -- Avoid inventing immunity in Preview. Only the live health flag
-            -- can turn the glass frame on. Mobs keep their normal red bar.
-            row.invulnerable=not e.preview and mode~="mob" and
-                type(info)=="table" and info.isInvulnerable==true
-            HUD.layoutInvulnerabilityOutline(row.invulnerabilityOutline,
-                classIndent,0,barW,rowH,row.invulnerable)
-            local hp=e.preview and e.hp or (type(info)=="table" and tonumber(info.valuePercents))
-            local shield=e.preview and e.shield or (type(info)=="table" and tonumber(info.additionalPercents))
-            local knownHp=type(hp)=="number"
-            hp=knownHp and math.max(0,math.min(100,hp)) or 0
-            shield=type(shield)=="number" and math.max(0,math.min(100,shield)) or 0
-            -- A shield uses only the thin top strip. Without shield the
-            -- coloured HP bar occupies the full height, edge to edge.
-            local hpOffset=(shield>0) and 5 or 0
-            local hpHeight=rowH-hpOffset
-            pos(row.hpBg,classIndent,hpOffset,barW,hpHeight)
-            HUD.setInvulnerabilityGlass(row.invulnerabilityGlass,barW,hpHeight,row.invulnerable)
-            pos(row.name,classIndent+6,hpOffset,math.max(30,barW-65),math.min(28,hpHeight))
-            pos(row.hpText,classIndent+barW-62,hpOffset,58,math.min(26,hpHeight))
-            setTxt(row.name,e.name~="" and e.name or "Цель")
-            setTxt(row.hpText,knownHp and (tostring(math.floor(hp+.5)).."%") or "—")
-            row.hpText:Show(settings.overviewShowHpPercent==true)
-            local fillW=math.floor(barW*hp/100)
-            pos(row.hpFill,0,0,fillW,hpHeight)
-            -- The texture's alpha varies continuously across all 64 rows.
-            -- It is stretched to the actual HP height and clipped to fillW.
-            pos(row.hpGradient,0,0,fillW,hpHeight)
-            pos(row.shieldFill,0,0,math.floor(barW*shield/100),5)
-            row.shieldBg:Show(shield>0)
-            row.shieldText:Show(false)
-            row.flashScope=overviewProfile(mode)
-            local cls=tostring(e.className or "UNKNOWN"):upper()
-            local classHex=OVERVIEW_CLASS_HEX[e.isPet and "PET" or cls] or settings.frameColor
-            row.baseColor={r=0,g=0,b=0,a=0}
-            -- All NPC mobs get the same muted-red HP, regardless of class.
-            row.baseHpColor=e.isPet and color(CLASS_HEX.PET) or (mode=="mob" and color("#D8424B") or overviewForeground(cls))
-            local gradientTint=overviewGradientTint(settings.overviewGradient)
-            row.frameFlashColor=nil
-            row.bg:SetBackgroundColor(row.baseColor)
-            -- Only the empty HP region is darkened; the filled HP uses the
-            -- BuffAnnounce-like class colour and a separate gradient control.
-            row.hpBg:SetBackgroundColor(overviewEmptyHpColor(settings.overviewDarken))
-            row.hpFill:SetBackgroundColor(row.baseHpColor)
-            row.hpGradient:SetBackgroundColor(gradientTint)
-            local buffList={}
-            local observedEffects=nil
-            local armorBuff=nil
-            local armorActive=false
-            if e.preview then
-                -- Sample active armor on alternating preview units.
-                armorActive=(i%2==1)
-            end
-            if e.preview then
-                -- Preview displays the configured effect scope as well, so the
-                -- full-frame flash setting can be tested before entering PvP.
-                local previewScope=overviewProfile(mode)
-                local previewNames={}
-                for _,definition in ipairs({{"Buffs","buff"},{"Debuffs","debuff"}}) do
-                    for name,enabled in pairs(settings[scopedEffectKey(definition[1],previewScope)] or {}) do
-                        if enabled and HUD.Encyclopedia.EffectBinding(settings,name,
-                            audience,definition[2])
-                            and not previewNames[name] then
-                            previewNames[name]=true
-                            buffList[#buffList+1]={name=name,kind=definition[2]}
-                        end
-                    end
-                end
-                table.sort(buffList,function(a,b) return a.name<b.name end)
-            end
-            if e.id then
-                local good,effects=pcall(getEffects,e.id)
-                if good and type(effects)=="table" then
-                    observedEffects=effects
-                    local scope=overviewProfile(mode)
-                    -- Separate from normal buff filtering: an armor indicator
-                    -- must work even when the buff is not on the tracked list.
-                    armorBuff=findArmorEffect(effects)
-                    armorActive=(armorBuff~=nil)
-                    for name,b in pairs(effects) do
-                        local positive=(b.positive==true)
-                        local page=positive and "Buffs" or "Debuffs"
-                        local listKey=scopedEffectKey(page,scope)
-                        if settings[listKey][name] and HUD.Encyclopedia.EffectBinding(settings,name,
-                            audience,positive and "buff" or "debuff") then
-                            buffList[#buffList+1]={name=name,kind=positive and "buff" or "debuff",texture=b.texture,
-                                order=b.order,remainingMs=b.remainingMs,stacks=b.stacks or b.stackCount or 1}
-                        end
-                    end
-                    table.sort(buffList,function(a,b) return (a.order or 0)<(b.order or 0) end)
-                end
-            end
-            local aspect,texture
-            if aspectOn then
-                if e.preview then
-                    aspect=HUD.targetAspects[i]
-                elseif observedEffects then
-                    aspect,texture=HUD.targetAspect(observedEffects)
-                end
-            elseif classOn then
-                texture=classTextures[cls] or classTextures.UNKNOWN
-                if settings.overviewClassBuffMode and observedEffects then
-                    local buff=observedEffects[settings.overviewClassBuffName]
-                    if buff and buff.positive then
-                        texture=buff.texture or HUD.effectTextureCache[buff.name] or texture
-                    end
-                end
-            end
-            local iconLoaded=texture and pcall(function() row.class:SetBackgroundTexture(texture) end)
-            row.class:Show(iconLoaded==true)
-            row.aspectLabel:Show(aspect~=nil and iconLoaded~=true)
-            if aspect and iconLoaded~=true then setTxt(row.aspectLabel,aspect.label) end
-            -- The reserved armor slot is visible independently of class
-            -- and independent of effect visibility settings.
-            if settings.overviewShowArmor and mode~="mob" then
-                local armorTexture=armorBuff and (armorBuff.texture or HUD.effectTextureCache[armorBuff.name])
-                local loaded=armorTexture and pcall(function()
-                    row.armorIcon:SetBackgroundTexture(armorTexture)
-                end)
-                row.armorIcon:Show(loaded==true)
-                row.armorFallback:Show(loaded~=true)
-                row.armorFallback:SetBackgroundColor(armorActive
-                    and {r=1,g=1,b=1,a=1} or {r=.50,g=.53,b=.58,a=.30})
-            else
-                row.armorIcon:Show(false)
-                row.armorFallback:Show(false)
-            end
-            for idx=#buffList,1,-1 do
-                local positive=buffList[idx].kind=="buff"
-                if (positive and settings.targetShowBuffs==false) or
-                    (not positive and settings.targetShowDebuffs==false) then
-                    table.remove(buffList,idx)
-                end
-            end
-            if observedEffects then
-                local scope=overviewProfile(mode)
-                if hasAlertEffect(observedEffects,scope) then
-                    row.frameFlashColor=settings[liveAlertOption(scope,"Color")]
-                end
-            end
-            for _,b in ipairs(buffList) do
-                local scope=overviewProfile(mode)
-                local rule=getEffectFlashRule(b,scope)
-                if rule and rule.frameBlink then row.frameFlashColor=rule.color;break end
-            end
-            if row.frameFlashColor and flashPhaseFor(overviewProfile(mode)) then
-                row.bg:SetBackgroundColor(color(row.frameFlashColor))
-                row.hpFill:SetBackgroundColor(color(row.frameFlashColor))
-            end
-            local showDR=(mode~="mob") and settings.overviewShowDiminishing==true
-            local states=showDR and e.id and safeCall(object.GetDiminishingState,e.id) or nil
-            for k,slot in ipairs(row.diminishing or {}) do
-                local level=states and diminishingLevel(states,DR_TYPES[k]) or nil
-                -- Preview uses available stages for all four icon groups.
-                -- No simulated countdown is displayed.
-                if e.preview then level=((k-1)%3)+1 end
-                if level~=nil and not e.preview and e.id then
-                    slot.expiresAtMs,slot.approximate=observeDiminishingLevel(
-                        e.id,DR_TYPES[k],level,HUD.clockMs)
-                else
-                    slot.expiresAtMs=nil
-                    slot.approximate=false
-                end
-                local active=showDR and settings.drKinds[DR_TYPES[k]]~=false and level~=nil and level>0
-                slot.drActive=active
-                slot.drLevel=active and level or nil
-                -- Preview must not show made-up countdown values.
-                local display=(active and not e.preview) and formatDiminishingRemaining(
-                    slot.expiresAtMs and (slot.expiresAtMs-HUD.clockMs),slot.approximate) or ""
-                slot.lastTimeText=display
-                setTxt(slot.time,display)
-                if active then
-                    slot.icon:SetBackgroundColor({r=1,g=1,b=1,a=1})
-                    setTxt(slot.txt,DR_LABELS[level])
-                else
-                    slot.icon:Show(false);slot.txt:Show(false);slot.time:Show(false)
-                end
-            end
-            local activeCds={}
-            local rosterScope=overviewProfile(mode)
-            if mode=="spectator" and e.id and safeCall(unit.IsPlayer,e.id)==true then
-                rosterScope=e.hostile and "enemy" or "viewally"
-            end
-            local cdKey=overviewCooldownKey(mode)
-            local cdList=settings[cdKey]
-            for spell,cd in pairs(HUD.casts[castCacheKey(cdKey,e.id,e.name)] or {}) do
-                if cdList[spell] and cd.remaining and cd.remaining>0 then
-                    activeCds[#activeCds+1]={spell=spell,icon=cd.icon,time=cd.remaining,order=cd.order or 0}
-                end
-            end
-            if e.preview then
-                local names={}
-                for spell,rule in pairs(cdList) do if rule then names[#names+1]=spell end end
-                table.sort(names,function(a,b) return HUD.cooldownComesFirst(cdKey,a,b,true) end)
-                for j=1,math.min(2,#names) do
-                    activeCds[#activeCds+1]={spell=names[j],icon=classTextures[cls],time=18+j*12,order=j}
-                end
-            end
-            table.sort(activeCds,function(a,b) return HUD.cooldownComesFirst(cdKey,a.spell,b.spell,true) end)
-            -- Effect size is independent of party buffs and of cooldowns.
-            -- Clamp to the actual row height so enlarging doesn't overlap the next unit.
-            local iconSize=math.min(settings.overviewBuffIconSize,math.max(12,rowH-3))
-            local cdSize=settings.overviewCooldownIconSize
-            local buffGap=settings.overviewBuffIconGap
-            local cdGap=settings.overviewCooldownIconGap
-            local cdStep=cdSize+cdGap
-            local buffStep=iconSize+buffGap
-            local rightEdge=classIndent+barW-2
-            local cdCount=math.min(#activeCds,#row.cds)
-            local leftLimit=classIndent+4
-            local leftCds=0
-            for k=1,cdCount do
-                if HUD.cooldownSide(cdKey,activeCds[k].spell)=="left" then leftCds=leftCds+1 end
-            end
-            local placedLeft,placedRight=0,0
-            for k,slot in ipairs(row.cds or {}) do
-                local cd=k<=cdCount and activeCds[k] or nil
-                local iconX=0
-                if cd and HUD.cooldownSide(cdKey,cd.spell)=="left" then
-                    iconX=-6-cdSize-(leftCds-1-placedLeft)*cdStep
-                    placedLeft=placedLeft+1
-                elseif cd then
-                    iconX=contentW+6+placedRight*cdStep
-                    placedRight=placedRight+1
-                end
-                local iconY=math.max(0,math.floor((rowH-cdSize)/2))
-                pos(slot.icon,iconX,iconY,cdSize,cdSize)
-                pos(slot.txt,iconX,iconY,cdSize,cdSize)
-                local art=cd and cd.icon
-                local okArt=art and pcall(function() slot.icon:SetBackgroundTexture(art) end)
-                slot.icon:Show(okArt==true)
-                slot.txt:Show(cd~=nil)
-                setTxt(slot.txt,cd and tostring(math.ceil(cd.time)).."с" or "")
-            end
-            local freeWidth=math.max(0,barW-9)
-            local fitBuffs=math.max(0,math.floor((freeWidth+buffGap)/buffStep))
-            local maxVisible=math.max(0,math.min(#row.effects,settings.buffIconCount or 6,fitBuffs))
-            local positions={}
-            local hasTop,hasBottom=false,false
-            for k=1,math.min(maxVisible,#buffList) do
-                local b=buffList[k]
-                local side=HUD.configuredEffectSide(b.name,b.kind=="debuff" and "Debuffs" or "Buffs",rosterScope,audience)
-                positions[k]=side
-                if HUD.effectPositions[side].top then hasTop=true else hasBottom=true end
-            end
-            if hasTop and hasBottom then
-                iconSize=math.min(iconSize,math.floor((rowH-5)/2))
-                buffStep=iconSize+buffGap
-            end
-            local placed={}
-            for k,slot in ipairs(row.effects) do
-                local b=k<=maxVisible and buffList[k] or nil
-                local artwork=b and (b.texture or HUD.effectTextureCache[b.name])
-                local loaded=artwork and pcall(function() slot.icon:SetBackgroundTexture(artwork) end)
-                local showIcon=(loaded==true)
-                local iconX=leftLimit
-                local side=positions[k] or "right"
-                local position=HUD.effectPositions[side]
-                if b then
-                    local offset=(placed[side] or 0)*buffStep
-                    if position.left then
-                        iconX=leftLimit+offset
-                    else
-                        iconX=rightEdge-iconSize-offset+2
-                    end
-                    placed[side]=(placed[side] or 0)+1
-                end
-                local iconY=position.top and 2 or rowH-iconSize-2
-                if iconX<leftLimit then showIcon=false end
-                local timerHeight=math.min(14,iconSize)
-                local timerY=iconY+iconSize-timerHeight
-                pos(slot.icon,iconX,iconY,iconSize,iconSize)
-                pos(slot.flash,iconX,iconY,iconSize,iconSize)
-                pos(slot.timer,iconX,timerY,iconSize,timerHeight)
-                pos(slot.stack,iconX,iconY,iconSize,math.min(12,iconSize))
-                slot.icon:Show(showIcon)
-                local rule=showIcon and getEffectFlashRule(b,row.flashScope)
-                slot.flashEnabled=rule and rule.enabled==true
-                if slot.flashEnabled then
-                    local tint=color(rule.color)
-                    tint.a=.68
-                    slot.flash:SetBackgroundColor(tint)
-                end
-                slot.flash:Show(slot.flashEnabled==true and flashPhaseFor(row.flashScope))
-                local time=b and b.remainingMs and formatEffectTime(b.remainingMs,iconSize) or ""
-                local stacks=(b and (b.stacks or b.stackCount or 1)) or 1
-                slot.expiresAtMs=(showIcon and b and b.remainingMs and b.remainingMs>0) and (HUD.clockMs+b.remainingMs) or nil
-                slot.lastTimerText=time
-                setTxt(slot.timer,time)
-                setTxt(slot.stack,(showIcon and stacks and stacks>1) and tostring(stacks) or "")
-                slot.timer:Show(showIcon and time~="")
-                slot.stack:Show(showIcon and stacks and stacks>1)
-            end
-        end
+        HUD.paintOverviewRow(row,i,e,mode,audience,W,rowH,step,selectedTarget)
     end
+    HUD.syncPersonalEvents()
     positionOverviewDR()
     if renderTargetModeSelector then renderTargetModeSelector() end
 end
@@ -2736,7 +2963,7 @@ HUD.migrateTargetAssignments()
 -- Uses the same public 3D attachment API as the supplied BuffAnnounce/Navodchik sources.
 -- Failures are isolated so the rest of the party HUD stays functional.
 classifyTargetKind=function(id)
-    if not id then return nil end
+    if not HUD.loadedUnit(id) then return nil end
     -- IsPlayer may return nil for unloaded entities; don't guess an enemy-player list.
     local player=(id==safeCall(avatar.GetId)) or (safeCall(unit.IsPlayer,id)==true)
     if not player then return "mob" end
@@ -2748,7 +2975,7 @@ end
 
 local function markColor(targetId)
     local prof=markProfileFor(targetId) or selectedMarkProfile()
-    if prof.colorMode=="class" and targetId then
+    if prof.colorMode=="class" and HUD.loadedUnit(targetId) then
         local classInfo=safeCall(unit.GetClass,targetId)
         local cls=type(classInfo)=="table" and classInfo.className or classInfo
         cls=tostring(str(cls)):upper()
@@ -2815,7 +3042,7 @@ function HUD.updateManualMarks()
         end
     end
     if not settings.manualMarksEnabled or not next(settings.manualMarkNames) then return end
-    local units=safeCall(function() return avatar.GetUnitList() end) or {}
+    local units=HUD.visibleUnits()
     local matches={}
     for _,id in pairs(units) do
         local name=str(safeCall(object.GetName,id))
@@ -3061,12 +3288,11 @@ local function onTargetMarkChanged()
 end
 local function pulseTargetMark()
     if not HUD.markIcon then return end
-    local c=markColor(HUD.markTargetId)
     local prof=markProfileFor(HUD.markTargetId)
-    if prof and prof.pulse then
-        HUD.markPulseTick=(HUD.markPulseTick+1)%10
-        c.a=.8+.2*math.cos(HUD.markPulseTick*math.pi/5)
-    end
+    if not prof or not prof.pulse then return end
+    local c=markColor(HUD.markTargetId)
+    HUD.markPulseTick=(HUD.markPulseTick+1)%10
+    c.a=.8+.2*math.cos(HUD.markPulseTick*math.pi/5)
     pcall(function()
         HUD.markIcon:SetBackgroundColor(c)
         HUD.markIcon:SetForegroundColor(c)
@@ -3155,7 +3381,15 @@ local function layoutRow(row)
     row.shieldH,row.cdY,row.cdSize=shieldH,cdY,cdSize
     local rootX=sideW+2
     local rowY=26+((row.displayIndex or row.idx)-1)*H
+    -- Always restore the row after DnD, but do not lay out every child every second.
     pos(row.root,rootX+columnOffset,rowY,W,frameH)
+    if row.currentFrameH==frameH and row.layoutWidth==W and row.layoutClass==classSize and
+        row.layoutArmor==armorSize and row.layoutCount==settings.buffIconCount and
+        row.layoutShield==shieldH and row.layoutIcon==cdSize and row.layoutHp==hpH and
+        row.layoutX==rootX+columnOffset and row.layoutY==rowY and row.layoutCdY==cdY then return end
+    row.layoutWidth,row.layoutClass,row.layoutArmor=W,classSize,armorSize
+    row.layoutCount,row.layoutShield,row.layoutIcon,row.layoutHp=settings.buffIconCount,shieldH,cdSize,hpH
+    row.layoutX,row.layoutY,row.layoutCdY=rootX+columnOffset,rowY,cdY
     row.currentFrameH=frameH
     HUD.layoutInvulnerabilityOutline(row.selectedOutline,0,0,W,frameH,row.selected)
     HUD.layoutInvulnerabilityOutline(row.invulnerabilityOutline,3,3,W-6,frameH-6,row.invulnerable)
@@ -3169,11 +3403,11 @@ local function layoutRow(row)
     for _,icon in ipairs({row.partyArmorFallback,row.partyArmorIcon}) do
         pos(icon,ax,2,math.max(1,armorSize),math.max(1,armorSize))
     end
-    row.classBg:Show(settings.showClass or settings.showPartyArmor)
-    row.class:Show(settings.showClass)
+    HUD.show(row.classBg,settings.showClass or settings.showPartyArmor)
+    HUD.show(row.class,settings.showClass)
     if not settings.showPartyArmor then
-        row.partyArmorIcon:Show(false)
-        row.partyArmorFallback:Show(false)
+        HUD.show(row.partyArmorIcon,false)
+        HUD.show(row.partyArmorFallback,false)
     end
     pos(row.shieldBg,barX,hpY,barW,shieldH)
     pos(row.shieldTxt,barX+math.floor(barW/2)+3,hpY,math.floor(barW/2)-3,16)
@@ -3187,9 +3421,9 @@ local function layoutRow(row)
     -- selected effect may now be anchored to a different edge.
     for k,v in ipairs(row.buffIcons) do
         if k>row.buffSlots then
-            v.back:Show(false);v.icon:Show(false);v.timeBg:Show(false);v.txt:Show(false);v.stack:Show(false)
-            v.flashTint:Show(false);v.flashTop:Show(false);v.flashBottom:Show(false)
-            v.flashLeft:Show(false);v.flashRight:Show(false)
+            HUD.show(v.back,false);HUD.show(v.icon,false);HUD.show(v.timeBg,false);HUD.show(v.txt,false);HUD.show(v.stack,false)
+            HUD.show(v.flashTint,false);HUD.show(v.flashTop,false);HUD.show(v.flashBottom,false)
+            HUD.show(v.flashLeft,false);HUD.show(v.flashRight,false)
         end
     end
     row.cooldownX,row.cooldownY,row.cooldownWidth=rootX+columnOffset,rowY,W
@@ -3252,7 +3486,7 @@ local function reflowAll()
         local topW=math.max(150,windowW-sideW-4)
         pos(HUD.groupDrag,sideW+2,1,topW,22)
         if HUD.groupDragText then
-            pos(HUD.groupDragText,84,1,math.max(30,topW-150),20)
+            pos(HUD.groupDragText,84,1,math.max(30,topW-175),20)
         end
         if HUD.raidButton1 then pos(HUD.raidButton1,6,1,30,21) end
         if HUD.raidButton2 then pos(HUD.raidButton2,40,1,30,21) end
@@ -3265,8 +3499,45 @@ local function reflowAll()
     layoutMiniBars()
 end
 
+HUD.raidBorder={r=.13,g=.22,b=.27,a=1}
+HUD.raidInside={r=.042,g=.065,b=.085,a=1}
+HUD.shieldTint={r=.12,g=.87,b=.96,a=1}
+-- Pool only slots that a row actually displays. Native controls are retained
+-- at the row's high-water mark, bounded by the same limits as the renderer.
+function HUD.ensurePartySlots(r,buffs,cooldowns)
+    local i=r.idx
+    for k=#r.buffIcons+1,buffs do
+        local back=panel(r.root,"hud_BuffBack"..i.."_"..k,200+(k-1)*20,20,18,18,COLORS.warn)
+        local icon=make(r.root,"TM_Icon","hud_BuffIcon"..i.."_"..k,200+(k-1)*20,20,18,18)
+        local flashTint=panel(r.root,"hud_BuffFlashTint"..i.."_"..k,200+(k-1)*20,20,18,18,
+            {r=1,g=.8,b=.2,a=.24})
+        local flashTop=panel(r.root,"hud_BuffFlashTop"..i.."_"..k,200+(k-1)*20,20,18,2,COLORS.warn)
+        local flashBottom=panel(r.root,"hud_BuffFlashBottom"..i.."_"..k,200+(k-1)*20,36,18,2,COLORS.warn)
+        local flashLeft=panel(r.root,"hud_BuffFlashLeft"..i.."_"..k,200+(k-1)*20,20,2,18,COLORS.warn)
+        local flashRight=panel(r.root,"hud_BuffFlashRight"..i.."_"..k,216+(k-1)*20,20,2,18,COLORS.warn)
+        local timeBg=panel(r.root,"hud_BuffTimeBg"..i.."_"..k,200+(k-1)*20,26,18,12,
+            {r=.01,g=.015,b=.02,a=.85})
+        local txt=make(r.root,"TM_TxtC","hud_BuffText"..i.."_"..k,200+(k-1)*20,26,18,12)
+        local stack=make(r.root,"TM_DRText","hud_BuffStack"..i.."_"..k,200+(k-1)*20,20,18,12)
+        r.buffIcons[k]={back=back,icon=icon,txt=txt,stack=stack,timeBg=timeBg,
+            flashTint=flashTint,flashTop=flashTop,flashBottom=flashBottom,
+            flashLeft=flashLeft,flashRight=flashRight}
+        for _,w in pairs(r.buffIcons[k]) do w:SetTransparentInput(true);HUD.show(w,false) end
+    end
+    for k=#r.cds+1,cooldowns do
+        -- CD icons are siblings of member frames, so they can sit LEFT of the frame.
+        local back=panel(HUD.groupFrame,"hud_CDBack"..i.."_"..k,41+(k-1)*23,47,20,20,
+            {r=.94,g=.46,b=.12,a=1})
+        local icon=make(HUD.groupFrame,"TM_Icon","hud_CDIco"..i.."_"..k,41+(k-1)*23,47,20,20)
+        local txt=make(HUD.groupFrame,"TM_TxtC","hud_CDtime"..i.."_"..k,41+(k-1)*23,47,20,20)
+        for _,w in ipairs({back,icon,txt}) do w:SetTransparentInput(true);HUD.show(w,false) end
+        r.cds[k]={back=back,icon=icon,txt=txt}
+    end
+end
 local function updateRow(row,m,onlyVital)
     if not m then
+        if row.empty then return end
+        row.empty=true
         row.alertActive=false
         row.selected=false
         HUD.layoutInvulnerabilityOutline(row.selectedOutline,0,0,0,0,false)
@@ -3274,17 +3545,18 @@ local function updateRow(row,m,onlyVital)
         row.invulnerable=false
         HUD.layoutInvulnerabilityOutline(row.invulnerabilityOutline,0,0,0,0,false)
         if row.invulnerabilityGlass then cosmeticShow(row.invulnerabilityGlass,false) end
-        row.root:Show(false)
+        HUD.show(row.root,false)
         for _,slot in ipairs(row.buffIcons or {}) do slot.flashEnabled=false end
         for _,v in ipairs(row.cds) do
-            v.back:Show(false);v.icon:Show(false);v.txt:Show(false)
+            HUD.show(v.back,false);HUD.show(v.icon,false);HUD.show(v.txt,false)
         end
         return
     end
-    row.root:Show(true)
+    row.empty=false
+    HUD.show(row.root,true)
     local preview=m.preview==true
     local cls=tostring(m.className or "UNKNOWN"):upper()
-    local classColor=(m.id and safeCall(unit.IsPet,m.id)==true) and CLASS_HEX.PET or CLASS_HEX[cls] or CLASS_HEX.WARRIOR
+    local classColor=CLASS_HEX[cls] or CLASS_HEX.WARRIOR
     local frameColor=settings.colorMode=="class" and classColor or settings.frameColor
     local effects={}
     if not preview and not onlyVital then
@@ -3295,47 +3567,47 @@ local function updateRow(row,m,onlyVital)
     end
     local alert=row.alertActive==true
     local finalFrameColor=alert and settings.alertColor or frameColor
-    row.root:SetBackgroundColor({r=.16,g=.27,b=.11,a=1})
-    row.inside:SetBackgroundColor({r=.045,g=.075,b=.035,a=1})
-    row.accent:SetBackgroundColor(color(finalFrameColor))
-    -- Light empty-bar contrast makes BLACK HP on control clearly visible.
-    row.hpBg:SetBackgroundColor(alert and {r=.60,g=.62,b=.66,a=.95} or COLORS.hidden)
-    row.classBg:SetBackgroundColor(colorDark(classColor))
-    if not onlyVital and settings.showClass then
-        local texture=classTextures[cls] or classTextures.UNKNOWN
-        if settings.partyClassBuffMode and not preview then
-            local buff=effects[settings.partyClassBuffName]
-            if buff and buff.positive then
-                texture=buff.texture or HUD.effectTextureCache[buff.name] or texture
+    if not onlyVital then
+        HUD.tint(row.root,HUD.raidBorder)
+        HUD.tint(row.inside,HUD.raidInside)
+        HUD.tint(row.accent,color(finalFrameColor))
+        -- Light empty-bar contrast makes BLACK HP on control clearly visible.
+        HUD.tint(row.hpBg,alert and {r=.60,g=.62,b=.66,a=.95} or COLORS.hidden)
+        HUD.tint(row.classBg,colorDark(classColor))
+        if not onlyVital and settings.showClass then
+            local texture=classTextures[cls] or classTextures.UNKNOWN
+            if settings.partyClassBuffMode and not preview then
+                local buff=effects[settings.partyClassBuffName]
+                if buff and buff.positive then
+                    texture=buff.texture or HUD.effectTextureCache[buff.name] or texture
+                end
             end
-        end
-        if texture~=row.lastClassTexture then
-            if texture then
-                local loaded=pcall(function() row.class:SetBackgroundTexture(texture) end)
-                if loaded then row.lastClassTexture=texture end
-            else
-                row.lastClassTexture=nil
+            if texture~=row.lastClassTexture then
+                if texture then
+                    local loaded=pcall(function() row.class:SetBackgroundTexture(texture) end)
+                    if loaded then row.lastClassTexture=texture end
+                else
+                    row.lastClassTexture=nil
+                end
             end
+            HUD.show(row.class,row.lastClassTexture~=nil)
         end
-        row.class:Show(row.lastClassTexture~=nil)
+        if not settings.showPartyArmor then
+            HUD.show(row.partyArmorIcon,false)
+            HUD.show(row.partyArmorFallback,false)
+        elseif not onlyVital then
+            local armorBuff=not preview and findArmorEffect(effects) or nil
+            local armorActive=(armorBuff~=nil)
+            local texture=armorBuff and (armorBuff.texture or HUD.effectTextureCache[armorBuff.name])
+            local hasTexture=HUD.texture(row.partyArmorIcon,texture)
+            HUD.show(row.partyArmorIcon,hasTexture==true)
+            HUD.show(row.partyArmorFallback,hasTexture~=true)
+            HUD.tint(row.partyArmorFallback,armorActive
+                and {r=1,g=1,b=1,a=1} or {r=.45,g=.49,b=.55,a=.27})
+        end
+        setTxt(row.name,short(m.name,17))
     end
-    if not settings.showPartyArmor then
-        row.partyArmorIcon:Show(false)
-        row.partyArmorFallback:Show(false)
-    elseif not onlyVital then
-        local armorBuff=not preview and findArmorEffect(effects) or nil
-        local armorActive=(armorBuff~=nil)
-        local texture=armorBuff and (armorBuff.texture or HUD.effectTextureCache[armorBuff.name])
-        local hasTexture=texture and pcall(function()
-            row.partyArmorIcon:SetBackgroundTexture(texture)
-        end)
-        row.partyArmorIcon:Show(hasTexture==true)
-        row.partyArmorFallback:Show(hasTexture~=true)
-        row.partyArmorFallback:SetBackgroundColor(armorActive
-            and {r=1,g=1,b=1,a=1} or {r=.45,g=.49,b=.55,a=.27})
-    end
-    setTxt(row.name,short(m.name,17)) -- inside HP bar
-    local pct, shieldPct, healthText
+    local pct,shieldPct
     row.invulnerable=false
     if preview then
         pct=clampPct(m.hpPct)
@@ -3344,10 +3616,6 @@ local function updateRow(row,m,onlyVital)
         local health=safeCall(object.GetHealthInfo,m.id)
         if type(health)=="table" then
             row.invulnerable=health.isInvulnerable==true
-            local value,limit=tonumber(health.value),tonumber(health.limit)
-            if value and limit and limit>0 then
-                healthText=tostring(math.floor(value)).."/"..tostring(math.floor(limit))
-            end
             pct=clampPct(tonumber(health.valuePercents))
             if not pct and tonumber(health.limit) and tonumber(health.limit)>0 then
                 pct=clampPct(100*(tonumber(health.value) or 0)/tonumber(health.limit))
@@ -3364,16 +3632,13 @@ local function updateRow(row,m,onlyVital)
     HUD.setInvulnerabilityGlass(row.invulnerabilityGlass,row.barW,row.hpH,row.invulnerable)
     pos(row.hpFill,0,0,math.floor(row.barW*(pct or 0)/100),row.hpH)
     pos(row.shieldFill,0,0,math.floor(row.barW*(shieldPct or 0)/100),row.shieldH)
-    row.hpFill:SetBackgroundColor(color(alert and settings.alertColor or (settings.colorMode=="class" and classColor or settings.hpColor)))
-    row.shieldFill:SetBackgroundColor({r=0,g=1,b=1,a=1})
-    setTxt(row.hpTxt,displayPct(pct))
-    row.hpTxt:Show(settings.showHpPercent==true)
-    -- If no shield: hide the percentage entirely, never show 0% or a dash.
-    if shieldPct and shieldPct>0 then
-        row.shieldTxt:Show(false)
-    else
-        row.shieldTxt:Show(false)
+    if not onlyVital then
+        HUD.tint(row.hpFill,color(alert and settings.alertColor or (settings.colorMode=="class" and classColor or settings.hpColor)))
+        HUD.tint(row.shieldFill,HUD.shieldTint)
     end
+    setTxt(row.hpTxt,displayPct(pct))
+    HUD.show(row.hpTxt,settings.showHpPercent==true)
+    HUD.show(row.shieldTxt,false)
     if onlyVital then return end
     -- Only selected effects appear, INSIDE the HP bar, right before HP percentage.
     local effectList, spells = {}, {}
@@ -3390,7 +3655,7 @@ local function updateRow(row,m,onlyVital)
                 if not existing then
                     effectList[#effectList+1]={name=name,kind=kind,mark=mark,
                         texture=effects[name] and effects[name].texture,
-                        remainingMs=effects[name] and effects[name].remainingMs,
+                        remainingMs=HUD.buffTime(effects[name]),
                         stacks=effects[name] and (tonumber(effects[name].stacks) or 1) or 1}
                 end
             end
@@ -3428,6 +3693,10 @@ local function updateRow(row,m,onlyVital)
     local buffGap=settings.partyBuffIconGap
     local capacity=math.max(0,math.floor((row.barW-8+buffGap)/(buffPx+buffGap)))
     local visibleBuffSlots=math.min(row.buffSlots,#effectList,capacity)
+    local visibleCooldowns=partyCooldownsVisible() and math.min(#spells,HUD.MAX_CAST_ICONS) or 0
+    if #row.buffIcons<visibleBuffSlots or #row.cds<visibleCooldowns then
+        HUD.ensurePartySlots(row,visibleBuffSlots,visibleCooldowns)
+    end
     local sideTotals={}
     local sides={}
     local hasTop,hasBottom=false,false
@@ -3450,11 +3719,8 @@ local function updateRow(row,m,onlyVital)
             -- Real spell artwork stays full-size, without the opaque dark tile.
             local tex=e.texture -- actual game texture; no class-icon stand-ins
             if tex then
-                v.icon:SetBackgroundColor({r=1,g=1,b=1,a=1})
-                if v.currentTexture~=tex then
-                    pcall(function() v.icon:SetBackgroundTexture(tex) end)
-                    v.currentTexture=tex
-                end
+                HUD.tint(v.icon,{r=1,g=1,b=1,a=1})
+                if not HUD.texture(v.icon,tex) then tex=nil end
             end
             v.expiresAtMs=e.remainingMs and (HUD.clockMs+math.max(0,e.remainingMs)) or nil
             v.hasArtwork=(tex~=nil)
@@ -3462,18 +3728,18 @@ local function updateRow(row,m,onlyVital)
             v.lastTimerText=remaining or (tex and "" or "?")
             setTxt(v.txt,v.lastTimerText)
             if not tex then
-                v.back:SetBackgroundColor({r=.94,g=.68,b=.20,a=.62})
+                HUD.tint(v.back,{r=.94,g=.68,b=.20,a=.62})
             end
-            v.back:Show(tex==nil)
-            v.icon:Show(tex~=nil)
-            v.timeBg:Show(false) -- outlined white timer directly on artwork
-            v.txt:Show(remaining~=nil or tex==nil)
+            HUD.show(v.back,tex==nil)
+            HUD.show(v.icon,tex~=nil)
+            HUD.show(v.timeBg,false) -- outlined white timer directly on artwork
+            HUD.show(v.txt,remaining~=nil or tex==nil)
             local stacks=tonumber(e.stacks) or 1
             setTxt(v.stack,stacks>1 and tostring(math.floor(stacks)) or "")
-            v.stack:Show(stacks>1)
+            HUD.show(v.stack,stacks>1)
         else
             v.expiresAtMs=nil;v.lastTimerText=nil;v.hasArtwork=false
-            v.back:Show(false);v.icon:Show(false);v.timeBg:Show(false);v.txt:Show(false);v.stack:Show(false)
+            HUD.show(v.back,false);HUD.show(v.icon,false);HUD.show(v.timeBg,false);HUD.show(v.txt,false);HUD.show(v.stack,false)
         end
         local rule=e and getEffectFlashRule(e)
         v.flashEnabled=(rule~=nil and rule.enabled==true)
@@ -3481,22 +3747,21 @@ local function updateRow(row,m,onlyVital)
         if active then
             local fc=color(rule.color)
             local soft={r=fc.r,g=fc.g,b=fc.b,a=.24}
-            v.flashTint:SetBackgroundColor(soft)
+            HUD.tint(v.flashTint,soft)
             for _,border in ipairs({v.flashTop,v.flashBottom,v.flashLeft,v.flashRight}) do
-                border:SetBackgroundColor(fc)
+                HUD.tint(border,fc)
             end
         end
-        v.flashTint:Show(active)
-        v.flashTop:Show(active);v.flashBottom:Show(active)
-        v.flashLeft:Show(active);v.flashRight:Show(active)
+        HUD.show(v.flashTint,active)
+        HUD.show(v.flashTop,active);HUD.show(v.flashBottom,active)
+        HUD.show(v.flashLeft,active);HUD.show(v.flashRight,active)
     end
     if row.frameFlashColor and flashPhaseFor("ally") then
-        row.root:SetBackgroundColor(color(row.frameFlashColor))
-        row.inside:SetBackgroundColor(colorDark(row.frameFlashColor))
-        row.accent:SetBackgroundColor(color(row.frameFlashColor))
-        row.hpFill:SetBackgroundColor(color(row.frameFlashColor))
+        HUD.tint(row.root,color(row.frameFlashColor))
+        HUD.tint(row.inside,colorDark(row.frameFlashColor))
+        HUD.tint(row.accent,color(row.frameFlashColor))
+        HUD.tint(row.hpFill,color(row.frameFlashColor))
     end
-    local visibleCooldowns=partyCooldownsVisible() and math.min(#spells,#row.cds) or 0
     local leftCount,bottomCount=0,0
     for i=1,visibleCooldowns do
         local side=HUD.cooldownSide("cooldowns",spells[i].spell)
@@ -3528,17 +3793,14 @@ local function updateRow(row,m,onlyVital)
             pos(v.icon,x+1,y+1,math.max(8,size-2),math.max(8,size-2))
             pos(v.txt,x,y,size,size)
             -- Game spell texture + bright untinted icon; warm fallback if the game has no icon.
-            if v.currentTexture~=c.icon then
-                pcall(function() v.icon:SetBackgroundTexture(c.icon) end)
-                v.currentTexture=c.icon
-            end
-            v.icon:SetBackgroundColor({r=1,g=1,b=1,a=1})
-            v.back:SetBackgroundColor(c.icon and {r=.18,g=.17,b=.22,a=1}
+            local loaded=HUD.texture(v.icon,c.icon)
+            HUD.tint(v.icon,{r=1,g=1,b=1,a=1})
+            HUD.tint(v.back,loaded and {r=.18,g=.17,b=.22,a=1}
                 or {r=.92,g=.50,b=.15,a=1})
             setTxt(v.txt,tostring(math.ceil(c.remaining)).."с")
-            v.back:Show(true);v.icon:Show(c.icon~=nil);v.txt:Show(true)
+            HUD.show(v.back,true);HUD.show(v.icon,loaded);HUD.show(v.txt,true)
         else
-            v.back:Show(false);v.icon:Show(false);v.txt:Show(false)
+            HUD.show(v.back,false);HUD.show(v.icon,false);HUD.show(v.txt,false)
         end
     end
 end
@@ -3554,15 +3816,15 @@ local function refreshEffectTimers()
                 if text~=slot.lastTimeText then
                     slot.lastTimeText=text
                     setTxt(slot.time,text)
-                    slot.time:Show(settings.drShowTimers and slot.drActive==true and settings.overviewShowDiminishing==true and text~="")
+                    HUD.show(slot.time,settings.drShowTimers and slot.drActive==true and settings.overviewShowDiminishing==true and text~="")
                 end
             end
             -- Flash ONLY fully immune DR (stage 3); stage 1/2 remain steady.
             -- Timer stays visible even while the icon itself is blinking.
             if slot.drActive and slot.drLevel==3 and settings.overviewShowDiminishing==true then
                 local showIcon=not settings.drBlink or diminishingBlinkVisible(HUD.clockMs)
-                slot.icon:Show(showIcon)
-                slot.txt:Show(showIcon)
+                HUD.show(slot.icon,showIcon)
+                HUD.show(slot.txt,showIcon)
             end
         end
         for _,slot in ipairs(row.effects or {}) do
@@ -3572,7 +3834,7 @@ local function refreshEffectTimers()
                 if shown~=slot.lastTimerText then
                     slot.lastTimerText=shown
                     setTxt(slot.timer,shown)
-                    slot.timer:Show(shown~="")
+                    HUD.show(slot.timer,shown~="")
                 end
             end
         end
@@ -3585,7 +3847,7 @@ local function refreshEffectTimers()
                 if shown~=slot.lastTimerText then
                     setTxt(slot.txt,shown)
                     slot.lastTimerText=shown
-                    slot.txt:Show(shown~="" or not slot.hasArtwork)
+                    HUD.show(slot.txt,shown~="" or not slot.hasArtwork)
                 end
             end
         end
@@ -3595,30 +3857,32 @@ end
 -- Flash-only repaint: no expensive group update on every 100 ms tick.
 local function refreshFlashVisibility()
     for _,row in ipairs(HUD.rows) do
-        if row.frameFlashColor then
+        if settings.showGroup and row.currentlyVisible and row.frameFlashColor then
             local flash=flashPhaseFor("ally")
             local hex=flash and row.frameFlashColor or row.baseFrameColor
-            if hex then row.root:SetBackgroundColor(color(hex)) end
-            if row.baseInsideColor then row.inside:SetBackgroundColor(colorDark(flash and row.frameFlashColor or row.baseInsideColor)) end
-            if hex then row.accent:SetBackgroundColor(color(hex)) end
-            if row.baseHpColor then row.hpFill:SetBackgroundColor(color(flash and row.frameFlashColor or row.baseHpColor)) end
+            HUD.tint(row.root,flash and color(row.frameFlashColor) or HUD.raidBorder)
+            HUD.tint(row.inside,flash and colorDark(row.frameFlashColor) or HUD.raidInside)
+            if hex then HUD.tint(row.accent,color(hex)) end
+            if row.baseHpColor then HUD.tint(row.hpFill,color(flash and row.frameFlashColor or row.baseHpColor)) end
         end
         for _,slot in ipairs(row.buffIcons or {}) do
-            local active=slot.flashEnabled==true and flashPhaseFor("ally")
-            slot.flashTint:Show(active)
-            slot.flashTop:Show(active);slot.flashBottom:Show(active)
-            slot.flashLeft:Show(active);slot.flashRight:Show(active)
+            if row.currentlyVisible and slot.flashEnabled then
+                local active=flashPhaseFor("ally")
+                HUD.show(slot.flashTint,active)
+                HUD.show(slot.flashTop,active);HUD.show(slot.flashBottom,active)
+                HUD.show(slot.flashLeft,active);HUD.show(slot.flashRight,active)
+            end
         end
     end
-    local overviewPhase=flashPhaseFor("enemy")
     for _,row in ipairs(HUD.enemyRosterRows or {}) do
-        if row.bg:IsVisibleEx() then
+        if row.drVisible and row.bg:IsVisibleEx() then
+            local overviewPhase=flashPhaseFor(row.flashScope or "enemy")
             if row.frameFlashColor then
-                row.bg:SetBackgroundColor(overviewPhase and color(row.frameFlashColor) or row.baseColor)
-                row.hpFill:SetBackgroundColor(overviewPhase and color(row.frameFlashColor) or row.baseHpColor or color(settings.hpColor))
+                HUD.tint(row.bg,overviewPhase and color(row.frameFlashColor) or row.baseColor)
+                HUD.tint(row.hpFill,overviewPhase and color(row.frameFlashColor) or row.baseHpColor or color(settings.hpColor))
             end
             for _,slot in ipairs(row.effects) do
-                slot.flash:Show(slot.flashEnabled==true and overviewPhase)
+                if slot.flashEnabled then HUD.show(slot.flash,overviewPhase) end
             end
         end
     end
@@ -3635,37 +3899,44 @@ local function refreshPartyUnit(id,onlyVital)
 end
 
 local dirtyParty={}
-local overviewDirty=false
+HUD.dirtyOverview={}
 local function queueCombatRefresh(id,onlyVital,party,overview)
+    party=party and settings.showGroup and not settings.groupCollapsed
+    overview=overview and HUD.overviewById and HUD.overviewById[id]
     if HUD.fastTimerRunning then
+        -- A buff change wins over health-only work in the same frame.
         if party then dirtyParty[id]=onlyVital and dirtyParty[id]~=false end
-        if overview then overviewDirty=true end
+        if overview then HUD.dirtyOverview[id]=onlyVital and HUD.dirtyOverview[id]~=false end
         return
     end
     if party then refreshPartyUnit(id,onlyVital) end
-    if overview then renderEnemyRoster() end
+    if overview and not inPreviewMode() and HUD.refreshOverviewUnit(id,onlyVital) then positionOverviewDR() end
 end
 
 local function flushCombatRefresh()
-    if overviewDirty then
-        overviewDirty=false
-        if not inPreviewMode() and settings.showEnemyRoster and not settings.overviewCollapsed then
-            renderEnemyRoster()
-        end
+    local preview=inPreviewMode()
+    local reposition=false
+    for id,onlyVital in pairs(HUD.dirtyOverview) do
+        HUD.dirtyOverview[id]=nil
+        if not preview and HUD.refreshOverviewUnit(id,onlyVital) then reposition=true end
     end
+    if reposition then positionOverviewDR() end
     for id,onlyVital in pairs(dirtyParty) do
         dirtyParty[id]=nil
-        if not inPreviewMode() then refreshPartyUnit(id,onlyVital) end
+        if not preview and settings.showGroup and not settings.groupCollapsed then refreshPartyUnit(id,onlyVital) end
     end
 end
 
 local function onFlashTimerStep(p)
-    if not HUD.fastTimerRunning then return end
     -- Only respond to the animation sequence started by our own invisible timer.
-    if type(p)~="table" or p.wtOwner~=HUD.flashTimer then return end
+    if not HUD.flashTimer or type(p)~="table" or p.wtOwner~=HUD.flashTimer then return end
     if p.effectType and ET_FADE and p.effectType~=ET_FADE then return end
     HUD.flashTicks=HUD.flashTicks+1
     HUD.clockMs=HUD.clockMs+100
+    HUD.fastTimerRunning=true
+    HUD.timerProgress=true
+    if HUD.worldDirty then HUD.refreshWorld() end
+    if HUD.itemsDirty and settings.itemOverlayEnabled then HUD.refreshItemOverlays() end
     if #HUD.noticeQueue>0 then HUD.expireNotices() end
     if settings.screenEnabled then
         if HUD.screenDirty then HUD.drawScreenBuffs()
@@ -3715,6 +3986,7 @@ local function drawRoster()
     HUD.rosterStage="read group"
     local preview=inPreviewMode()
     if not preview then syncRoster() end
+    if not settings.showGroup then return end
     local raidMode=preview or HUD.isRaid==true
     HUD.rosterStage="raid buttons"
     local show1=settings.raidShow1~=false
@@ -3740,11 +4012,11 @@ local function drawRoster()
     end
     local columnMode=preview or (HUD.isRaid==true and hasSecondSubgroup)
     if HUD.raidButton1 and HUD.raidButton2 then
-        HUD.raidButton1:Show(columnMode)
-        HUD.raidButton2:Show(columnMode)
+        HUD.show(HUD.raidButton1,columnMode)
+        HUD.show(HUD.raidButton2,columnMode)
         if columnMode then
-            setBtn(HUD.raidButton1,show1 and "[1]" or "1")
-            setBtn(HUD.raidButton2,show2 and "[2]" or "2")
+            HUD.variant(HUD.raidButton1,show1)
+            HUD.variant(HUD.raidButton2,show2)
         end
     end
     local function displayGroup(i,m)
@@ -3764,23 +4036,25 @@ local function drawRoster()
     end
     -- Two visible columns always suppress cooldowns, as requested.
     HUD.doubleGroupActive=columnMode and show1 and show2 and p1>0 and p2>0
-    if HUD.groupCollapse then setBtn(HUD.groupCollapse,settings.groupCollapsed and ">" or "v") end
+    if HUD.groupCollapse then HUD.variant(HUD.groupCollapse,settings.groupCollapsed) end
     if settings.groupCollapsed then
         for _,row in ipairs(HUD.rows) do
             row.currentlyVisible=false
-            row.root:Show(false)
+            updateRow(row,nil) -- outside cooldowns are direct children of the frame
             if row.dragGrip then DnD.Enable(row.dragGrip,false) end
         end
         if HUD.emptyHint then HUD.emptyHint:Show(false) end
         setTxt(HUD.groupDragText,columnMode and (tostring(p1).." + "..tostring(p2)) or tostring(count))
         local place=HUD.groupFrame:GetPlacementPlain()
+        HUD.doubleGroupActive=false
+        HUD.compactRaidActive=false
         local collapsedW=partyColumnWidth()
         if place.sizeY~=28 or place.sizeX~=collapsedW then
             place.sizeY=28;place.sizeX=collapsedW
             HUD.groupFrame:SetPlacementPlain(place)
+            reflowAll()
         end
-        HUD.doubleGroupActive=false
-        HUD.compactRaidActive=false
+        HUD.rosterStage=nil
         return
     end
     -- Large dual raids use smaller effect icons.
@@ -3841,11 +4115,37 @@ end
 -- Never start a CD for an unselected spell. Cooldowns for party members
 -- are observational estimates; the game does not expose their action-bar timers.
 local function hasCooldownRules()
-    return next(settings.cooldowns) or next(settings.overviewCooldowns) or next(settings.mobCooldowns)
+    return (settings.showGroup and settings.showCooldowns and next(settings.cooldowns))
+        or (settings.showEnemyRoster and (next(settings.overviewCooldowns) or next(settings.mobCooldowns)))
 end
 
+-- Damage and healing events repeat the same spell many times per second.
+-- Index the saved assignments once, before doing any unit lookups.
+function HUD.cooldownLookup(name)
+    local lookup=HUD.cooldownIndex
+    if not lookup then
+        lookup={exact={},normalized={}}
+        HUD.cooldownIndex=lookup
+        for _,rules in ipairs({settings.cooldowns,settings.overviewCooldowns,settings.mobCooldowns}) do
+            local index={}
+            lookup[rules]=index
+            for key,rule in pairs(rules) do
+                local norm=HUD.Encyclopedia.NormalizeName(key)
+                if norm and rule then
+                    lookup.exact[key]=norm
+                    lookup.normalized[norm]=true
+                    index[norm]=key
+                end
+            end
+        end
+    end
+    local norm=lookup.exact[name] or HUD.Encyclopedia.NormalizeName(name)
+    if norm and lookup.normalized[norm] then return lookup,norm end
+end
 local function trackSelected(caster, selectedName, spellId, overrideIcon)
     if not caster or not selectedName then return end
+    local lookup,normalized=HUD.cooldownLookup(selectedName)
+    if not lookup then return end
     local member=HUD.byId[caster]
     local scope
     if member then
@@ -3857,18 +4157,14 @@ local function trackSelected(caster, selectedName, spellId, overrideIcon)
     else
         scope="mob"
     end
-    local normalized=HUD.Encyclopedia.NormalizeName(selectedName)
-    if not normalized then return end
     local function findRule(rules)
-        if rules[selectedName] then return selectedName,rules[selectedName] end
-        for name,duration in pairs(rules) do
-            if HUD.Encyclopedia.NormalizeName(name)==normalized then return name,duration end
-        end
+        local key=rules[selectedName] and selectedName or lookup[rules] and lookup[rules][normalized]
+        if key then return key,rules[key] end
     end
     local overviewKey=overviewCooldownKey(scope)
-    local targetSpell,targetRule=findRule(settings[overviewKey])
-    local partySpell,partyRule
-    if member then partySpell,partyRule=findRule(settings.cooldowns) end
+    local targetSpell,targetRule,partySpell,partyRule
+    if settings.showEnemyRoster then targetSpell,targetRule=findRule(settings[overviewKey]) end
+    if member and settings.showGroup and settings.showCooldowns then partySpell,partyRule=findRule(settings.cooldowns) end
     if not (targetRule or partyRule) then return end
     local name=(member and member.name) or clean(safeCall(object.GetName,caster))
     local icon=overrideIcon
@@ -3906,10 +4202,22 @@ local function trackSelected(caster, selectedName, spellId, overrideIcon)
 end
 local function watchSpell(caster,spellId)
     if not caster or not spellId or not spellLib or not hasCooldownRules() then return end
-    local info=safeCall(spellLib.GetDescription,spellId)
-    if not info or not info.name then return end
-    local name=clean(info.name)
-    trackSelected(caster,name,spellId,nil)
+    local cache=HUD.spellWatch
+    if not cache or cache.index~=HUD.cooldownIndex or cache.count>=512 then
+        cache={index=HUD.cooldownIndex,count=0,names={}}
+        HUD.spellWatch=cache
+    end
+    local name=cache.names[spellId]
+    if name==nil then
+        local info=safeCall(spellLib.GetDescription,spellId)
+        if not info or not info.name then return end
+        name=clean(info.name)
+        if not HUD.cooldownLookup(name) then name=false end
+        cache.index=HUD.cooldownIndex
+        cache.count=cache.count+1
+        cache.names[spellId]=name
+    end
+    if name then trackSelected(caster,name,spellId,nil) end
 end
 function HUD.flushCatalogEffects()
     if not HUD.catalogSavePending then return end
@@ -3920,16 +4228,19 @@ function HUD.flushCatalogEffects()
         HUD.renderEncyclopedia()
     end
 end
+function HUD.liveBuff(id)
+    if not id or (object.IsValidBuff and not safeCall(object.IsValidBuff,id)) then return nil end
+    return safeCall(object.GetBuffInfo,id)
+end
 local function buffCast(e)
     if not e or not e.buffId or not hasCooldownRules() then return end
-    local info=safeCall(object.GetBuffInfo,e.buffId)
+    local info=HUD.liveBuff(e.buffId)
     if not info or not info.producer then return end
     local caster=info.producer.casterId
     local spellId=info.producer.spellId
     -- A rule can match the observed buff's name OR its producing spell.
     local buffName=clean(info.name)
-    if settings.cooldowns[buffName] or settings.overviewCooldowns[buffName]
-        or settings.viewAllyCooldowns[buffName] or settings.mobCooldowns[buffName] then
+    if HUD.cooldownLookup(buffName) then
         trackSelected(caster,buffName,spellId,info.texture)
     end
     if spellId then watchSpell(caster,spellId) end
@@ -3944,13 +4255,15 @@ function HUD.syncCooldownCombatEvents()
     if not HUD.modernCombatEvents or not common.EnablePersonalEvent or not common.DisablePersonalEvent then return end
     local wanted={}
     if hasCooldownRules() then
-        if next(settings.cooldowns) then
+        if settings.showGroup and settings.showCooldowns and next(settings.cooldowns) then
             for id in pairs(HUD.byId) do wanted[id]=true end
             local own=safeCall(avatar.GetId)
             if own then wanted[own]=true end
         end
-        if next(settings.overviewCooldowns) or next(settings.mobCooldowns) then
-            for _,id in pairs(safeCall(avatar.GetUnitList) or {}) do wanted[id]=true end
+        if settings.showEnemyRoster and (next(settings.overviewCooldowns) or next(settings.mobCooldowns)) then
+            for _,id in pairs(HUD.visibleUnits()) do
+                if HUD.loadedUnit(id) then wanted[id]=true end
+            end
         end
     end
     local active=HUD.cooldownCombatSubscriptions or {}
@@ -4049,7 +4362,7 @@ function HUD.reindexScreenTree(removedContainer)
     for id,frame in pairs(HUD.screenFrames) do
         if not HUD.screenPanelNumbers[id] then
             frame.activeCount=0
-            frame.root:Show(false)
+            HUD.show(frame.root,false)
             DnD.Enable(frame.grip,false)
         end
     end
@@ -4065,7 +4378,7 @@ function HUD.animateScreenSlot(slot)
         value=decimals and string.format("%.1f",remaining/1000) or tostring(math.ceil(remaining/1000))
     end
     setTxt(slot.time,value)
-    slot.tint:Show(rule.blink==true and math.floor(HUD.clockMs/(rule.blinkMs or 300))%2==1)
+    HUD.show(slot.tint,rule.blink==true and math.floor(HUD.clockMs/math.max(1,rule.blinkMs or 300))%2==1)
 end
 HUD.filterLabels={
     {"Named","Название бафа"},{"OwnCaster","Наложен вами"},{"OtherCaster","Наложен другим персонажем"},
@@ -4086,12 +4399,15 @@ HUD.screenSeen={}
 function HUD.drawScreenBuffs()
     HUD.screenDirty=false
     if not settings.screenEnabled then
-        for _,frame in pairs(HUD.screenFrames) do frame.root:Show(false) end
+        HUD.screenUnits=nil
+        HUD.screenSeen={}
+        HUD.syncPersonalEvents()
+        for _,frame in pairs(HUD.screenFrames) do frame.activeCount=0;HUD.show(frame.root,false) end
         return
     end
     local lists={}
     for _,id in ipairs(HUD.screenPanelIds) do lists[id]={} end
-    local snapshots={}
+    local snapshots,watched={},{}
     local preview=HUD.screenArrange and HUD.page=="ScreenBuffs" and HUD.settingsFrame and HUD.settingsFrame:IsVisibleEx()
     local own,target=safeCall(avatar.GetId),safeCall(avatar.GetTarget)
     local visible
@@ -4102,6 +4418,7 @@ function HUD.drawScreenBuffs()
         local observed=seen[id][token] or (HUD.screenSeen[id] or {})[token]
         if not observed then
             local caster=e.producer and e.producer.casterId
+            if caster and not safeCall(object.IsExist,caster) then caster=nil end
             local class=safeCall(unit.GetClass,id)
             observed={at=HUD.clockMs,caster=caster,friend=safeCall(object.IsFriend,id),enemy=safeCall(object.IsEnemy,id),
                 casterFriend=caster and safeCall(object.IsFriend,caster),casterEnemy=not caster or safeCall(object.IsEnemy,caster),
@@ -4117,7 +4434,10 @@ function HUD.drawScreenBuffs()
         local function scan(owner)
             if not owner or (filters.Self and owner~=own) or (filters.TargetUnit and owner~=target) then return end
             if not snapshots[owner] then
-                snapshots[owner]=HUD.loadedUnit(owner) and getEffects(owner,settings.screenPreciseNames) or {}
+                if HUD.loadedUnit(owner) then
+                    watched[owner]=true
+                    snapshots[owner]=getEffects(owner,settings.screenPreciseNames)
+                else snapshots[owner]={} end
             end
             local function match(e)
                 if not e then return end
@@ -4135,11 +4455,11 @@ function HUD.drawScreenBuffs()
             end
             if filters.Named then match(snapshots[owner][name]) else for _,e in pairs(snapshots[owner]) do match(e) end end
         end
-        local active=lists[rule.form] and rule.enabled~=false
+        local active=lists[rule.form] and rule.enabled~=false and (preview or HUD.screenForm(rule.form).enabled~=false)
         if active then
             if filters.Self then scan(own) elseif filters.TargetUnit then scan(target)
             else
-                visible=visible or safeCall(avatar.GetUnitList) or {}
+                visible=visible or HUD.visibleUnits()
                 scan(own);scan(target)
                 for _,owner in pairs(visible) do if owner~=own and owner~=target then scan(owner) end end
             end
@@ -4164,6 +4484,8 @@ function HUD.drawScreenBuffs()
         end
     end
     HUD.screenSeen=seen
+    HUD.screenUnits=watched
+    HUD.syncPersonalEvents()
     for _,i in ipairs(HUD.screenPanelIds) do
         local list=lists[i]
         local frame=HUD.screenFrames[i]
@@ -4189,8 +4511,8 @@ function HUD.drawScreenBuffs()
             setBtn(frame.grip,f.name or ("Панель "..HUD.screenPanelNumbers[i]))
             local place=frame.root:GetPlacementPlain()
             if place.sizeX~=w or place.sizeY~=h then place.sizeX=w;place.sizeY=h;frame.root:SetPlacementPlain(place) end
-            frame.root:Show(f.enabled~=false or preview==true)
-            frame.grip:Show(preview==true)
+            HUD.show(frame.root,f.enabled~=false or preview==true)
+            HUD.show(frame.grip,preview)
             DnD.Enable(frame.grip,preview==true)
             for j,item in ipairs(list) do
                 local slot=frame.slots[j]
@@ -4204,23 +4526,28 @@ function HUD.drawScreenBuffs()
                 local col,row=(j-1)%f.columns,math.floor((j-1)/f.columns)
                 if f.direction==2 or f.direction==4 then col=math.min(#list,f.columns)-1-col end
                 if vertical then col,row=row,col end
-                pos(slot.base,col*stride,top+row*strideY,f.size,f.size)
-                pos(slot.icon,0,0,f.size,f.size)
-                pos(slot.stack,2,f.size-20,f.size-2,20)
+                local x,y=col*stride,top+row*strideY
+                if slot.x~=x or slot.y~=y or slot.size~=f.size then
+                    pos(slot.base,x,y,f.size,f.size)
+                    pos(slot.icon,0,0,f.size,f.size)
+                    pos(slot.stack,2,math.max(0,f.size-20),f.size-2,20)
+                    pos(slot.time,1,0,f.size-2,20)
+                    pos(slot.tint,0,0,f.size,f.size)
+                    slot.x,slot.y,slot.size=x,y,f.size
+                end
                 local e=item.effect
-                slot.icon:Show(e.texture~=nil and pcall(function() slot.icon:SetBackgroundTexture(e.texture) end))
-                slot.icon:SetBackgroundColor({r=1,g=1,b=1,a=(e.cooling and (f.coolOpacity or 60) or (f.opacity or 100))/100})
+                HUD.show(slot.icon,HUD.texture(slot.icon,e.texture))
+                HUD.tint(slot.icon,{r=1,g=1,b=1,a=(e.cooling and (f.coolOpacity or 60) or (f.opacity or 100))/100})
                 slot.rule=item.rule
-                slot.untilMs=e.remainingMs and HUD.clockMs+e.remainingMs
-                pos(slot.tint,0,0,f.size,f.size)
-                slot.tint:SetBackgroundColor({r=(item.rule.red or 255)/255,g=(item.rule.green or 255)/255,b=(item.rule.blue or 255)/255,a=(item.rule.alpha or 40)/100})
+                slot.untilMs=e.expires or (e.remainingMs and HUD.clockMs+e.remainingMs)
+                HUD.tint(slot.tint,{r=(item.rule.red or 255)/255,g=(item.rule.green or 255)/255,b=(item.rule.blue or 255)/255,a=(item.rule.alpha or 40)/100})
                 HUD.animateScreenSlot(slot)
                 setTxt(slot.stack,item.rule.stacks and (e.stacks or 1)>1 and tostring(e.stacks) or (not e.texture and item.name:sub(1,3) or ""))
-                slot.base:Show(true)
+                HUD.show(slot.base,true)
             end
             frame.activeCount=#list
-            for j=#list+1,#frame.slots do frame.slots[j].base:Show(false) end
-        elseif frame then frame.activeCount=0;frame.root:Show(false) end
+            for j=#list+1,#frame.slots do HUD.show(frame.slots[j].base,false) end
+        elseif frame then frame.activeCount=0;HUD.show(frame.root,false) end
     end
 end
 function HUD.minimapEngine()
@@ -4403,10 +4730,13 @@ function HUD.watchItemOverlayWindow(window)
     end
 end
 function HUD.itemOverlaySetName(id)
+    local cached=HUD.setNames[id]
+    if cached~=nil then return cached end
     local bonus=safeCall(itemLib.GetSetBonusInfo,id)
-    if bonus and bonus.hasSetBonus then
-        local name=clean(bonus.name)
-        if name~="" then return name end
+    if bonus then
+        local name=bonus.hasSetBonus and clean(bonus.name)
+        HUD.setNames[id]=(name and name~="") and name or false
+        return HUD.setNames[id]
     end
 end
 function HUD.itemOverlaySetCounts(inventory)
@@ -4421,25 +4751,14 @@ function HUD.itemOverlaySetCounts(inventory)
     end
     return {names=names,counts=counts}
 end
-function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
-    if not slot or not id or not slot:IsVisibleEx() then return end
+-- Cache metadata for a short interval only. Timers, per-window set counts
+-- and auction captions are independent even if a slot is reused.
+function HUD.itemStaticInfo(id)
     local hidden=settings.itemOverlayHidden
     local values={}
     if not hidden.level then
         local level=safeCall(itemLib.GetLevel,id)
         if type(level)=="number" and level>=2 then values.level=tostring(math.floor(level)) end
-    end
-    if not hidden.time then
-        local temp=safeCall(itemLib.GetTemporaryInfo,id)
-        if temp and type(temp.remainingMs)=="number" and temp.remainingMs>=0 then
-            local seconds=temp.remainingMs/1000
-            values.level=nil
-            values.timeUrgent=seconds<86400
-            if seconds>=86400 then values.time=math.ceil(seconds/86400).."д"
-            elseif seconds>=3600 then values.time=math.ceil(seconds/3600).."ч"
-            elseif seconds>=60 then values.time=math.ceil(seconds/60).."м"
-            else values.time=math.ceil(seconds).."с" end
-        end
     end
     if not hidden.binding then
         local binding=safeCall(itemLib.GetBindingInfo,id)
@@ -4454,7 +4773,36 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
             local defense=safeCall(function() return budgets[ENUM_FloatingBudgetType_DefenceBudget] end)
             local main=safeCall(function() return budgets[ENUM_FloatingBudgetType_MainBudget] end)
             local amount=tonumber(offense) or tonumber(defense) or tonumber(main)
+            if type(budgets)=="table" and (not amount or amount==0) then
+                -- Prefer a populated budget over a zero placeholder.
+                for _,v in pairs(budgets) do
+                    if tonumber(v) and tonumber(v)>(amount or 0) then amount=tonumber(v) end
+                end
+            end
             if amount then values.upgrade=math.floor(amount+.5).."%" end
+        end
+    end
+    return values
+end
+function HUD.paintItemOverlay(slot,id,seen,equipment,sets,auctionLine)
+    if not slot or not id or not slot:IsVisibleEx() then return end
+    local hidden=settings.itemOverlayHidden
+    local data=HUD.itemData[id]
+    if not data then
+        data=HUD.itemStaticInfo(id)
+        HUD.itemData[id]=data
+    end
+    local values={level=data.level,binding=data.binding,upgrade=data.upgrade}
+    if not hidden.time then
+        local temp=safeCall(itemLib.GetTemporaryInfo,id)
+        if temp and type(temp.remainingMs)=="number" and temp.remainingMs>=0 then
+            local seconds=temp.remainingMs/1000
+            values.level=nil
+            values.timeUrgent=seconds<86400
+            if seconds>=86400 then values.time=math.ceil(seconds/86400).."д"
+            elseif seconds>=3600 then values.time=math.ceil(seconds/3600).."ч"
+            elseif seconds>=60 then values.time=math.ceil(seconds/60).."м"
+            else values.time=math.ceil(seconds).."с" end
         end
     end
     if not hidden.set then
@@ -4464,12 +4812,18 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
         if name then
             local tail=name:match("([%wА-Яа-яЁё%-]+)[^%wА-Яа-яЁё]*$")
             values.set=tail or name
+            if auctionLine then values.fullSet=name end
             local count=sets and sets.counts[name]
             if count then
                 if count>=6 then values.setColor="0xff55ff55"
                 elseif count>=2 then values.setColor="0xffffff35"
                 else values.setColor="0xffff4545" end
             end
+        end
+    end
+    if auctionLine and (values.fullSet or values.upgrade) then
+        if safeCall(HUD.paintLotDetails,auctionLine,slot,values,seen) then
+            values.upgrade,values.set,values.fullSet=nil,nil,nil
         end
     end
     if not next(values) then return end
@@ -4539,11 +4893,13 @@ function HUD.paintItemOverlay(slot,id,seen,equipment,sets)
         if field.key=="time" and value and values.timeUrgent~=row.values.timeUrgent then
             colorChanged=true
             local color=values.timeUrgent and "0xffff5555" or "0xffffffff"
+            HUD.widgetCache(row.time).text=nil
             row.time:SetFormat('<html fontname="AllodsFantasy" fontsize="15" color="'..color..
                 '" alignx="right" shadow="0" outline="2"><r name="value"/></html>')
         elseif field.key=="set" and value and (values.setColor or "0xffffffff")~=row.setColor then
             colorChanged=true
             row.setColor=values.setColor or "0xffffffff"
+            HUD.widgetCache(row.set).text=nil
             row.set:SetFormat('<html fontname="AllodsFantasy" fontsize="12" color="'..row.setColor..
                 '" alignx="left" shadow="0" outline="1"><r name="value"/></html>')
         end
@@ -4696,6 +5052,45 @@ function HUD.paintBankItems(bank,seen)
         end
     end
 end
+-- Keep the full set name out of the narrow icon. Fall back to the icon
+-- while native auction rows are still being laid out.
+function HUD.paintLotDetails(line,icon,values,seen)
+    if not line.GetRealRect or not icon.GetRealRect then return end
+    local r,i=line:GetRealRect(),icon:GetRealRect()
+    if not r or not i then return end
+    local screen=HUD.overlayScale
+    local sx,sy=1,1
+    if screen and screen.fullVirtualSizeX and screen.fullVirtualSizeY
+        and (screen.realSizeX or 0)>0 and (screen.realSizeY or 0)>0 then
+        sx,sy=screen.fullVirtualSizeX/screen.realSizeX,screen.fullVirtualSizeY/screen.realSizeY
+    end
+    local x=math.floor((i.x2-r.x1)*sx+.5)+8
+    local y=math.floor((r.y2-r.y1)*sy+.5)-17
+    local width=math.min(240,math.floor((r.x2-r.x1)*sx)-x-4)
+    if x<0 or width<60 or y<30 then return end
+    local key="lot_"..line:GetInstanceId()
+    local row=HUD.itemOverlaySlots[key]
+    if not row or not row.root:IsValid() then
+        HUD.itemOverlaySerial=(HUD.itemOverlaySerial or 0)+1
+        local root=make(mainForm,"TM_TxtL","hud_LotDetails"..HUD.itemOverlaySerial,x,y,width,16)
+        root:SetTransparentInput(true)
+        root:SetPriority(20)
+        root:SetFormat('<html fontname="AllodsFantasy" fontsize="13" color="0xffffe778" alignx="left" shadow="0" outline="1"><r name="value"/></html>')
+        if not pcall(function() line:AddChild(root) end) then root:DestroyWidget();return end
+        row={root=root,slot=line}
+        HUD.itemOverlaySlots[key]=row
+    end
+    local text=values.fullSet and values.upgrade and (values.upgrade.."   "..values.fullSet) or values.fullSet or values.upgrade
+    if row.x~=x or row.y~=y or row.width~=width then
+        pos(row.root,x,y,width,16)
+        row.x,row.y,row.width=x,y,width
+    end
+    if row.text~=text then setTxt(row.root,text);row.text=text end
+    if not row.visible or not row.root:IsVisibleEx() then row.root:Show(true) end
+    row.visible=true
+    seen[key]=true
+    return true
+end
 function HUD.paintAuctionItems(window,seen)
     local child=HUD.itemOverlayChild
     local list=child(window,"List",true)
@@ -4713,7 +5108,7 @@ function HUD.paintAuctionItems(window,seen)
                 local frame=child(line,"SlotFrame",true) or line
                 local icon=child(frame,"Icon",true) or child(line,"Icon",true)
                 local data=safeCall(auction.GetAuctionInfo,lot)
-                HUD.paintItemOverlay(icon,data and data.itemId,seen)
+                HUD.paintItemOverlay(icon,data and data.itemId,seen,nil,nil,line)
             end
         end
     end
@@ -4762,6 +5157,11 @@ function HUD.paintVendorItems(window,seen)
     end
 end
 function HUD.updateItemOverlays()
+    if HUD.itemsDirty or not HUD.itemRefreshAt or HUD.tick>=HUD.itemRefreshAt or not settings.itemOverlayEnabled then
+        HUD.itemData,HUD.setNames={},{}
+        HUD.itemRefreshAt=HUD.tick+4
+    end
+    HUD.itemsDirty=false
     local rows=HUD.itemOverlaySlots or {}
     HUD.itemOverlaySlots=rows
     local watched=HUD.itemOverlayWindows or {}
@@ -4817,7 +5217,10 @@ function HUD.updateItemOverlays()
         bank=bank or HUD.itemOverlayForm("ContextDepositeBox","DepositeBoxContainer")
         if bank then HUD.paintBankItems(bank,seen) end
         local auctionWindow=HUD.itemOverlayForm("ContextAuction","Main")
-        if auctionWindow then HUD.paintAuctionItems(auctionWindow,seen) end
+        if auctionWindow then
+            HUD.overlayScale=safeCall(common.GetPosConverterParams)
+            HUD.paintAuctionItems(auctionWindow,seen)
+        end
         local trade=HUD.itemOverlayForm("ContextPlayerTrade","MainPanel") or HUD.itemOverlayForm("ContextPlayerTrade","Main")
         if trade then HUD.paintTradeItems(trade,seen) end
         local vendor=HUD.itemOverlayForm("ContextVendorTrade","ParentForm") or HUD.itemOverlayForm("ContextVendorTrade","MainPanel") or HUD.itemOverlayForm("ContextVendorTrade","Main")
@@ -4854,7 +5257,13 @@ function HUD.updateItemOverlays()
         end
     end
     for key,row in pairs(rows) do
-        if not safeCall(function() return row.slot:IsValid() and row.root:IsValid() end) then rows[key]=nil
+        if not safeCall(function() return row.slot:IsValid() and row.root:IsValid() end) then
+            HUD.widgetState[row.root]=nil
+            for _,field in ipairs(HUD.itemOverlayFields) do
+                local w=row[field.key]
+                if w then HUD.widgetState[w]=nil end
+            end
+            rows[key]=nil
         elseif row.visible and (not settings.itemOverlayEnabled or not seen[key]) then
             row.root:Show(false)
             row.visible=false
@@ -4863,6 +5272,23 @@ function HUD.updateItemOverlays()
 end
 local function tick()
     HUD.tick=HUD.tick+1
+    HUD.buffSnapshots={}
+    if HUD.fastTimerRunning and HUD.timerProgress==false then
+        -- Some clients accept PlayFadeEffectSequence without sending steps.
+        HUD.fastTimerRunning=false
+        flushCombatRefresh()
+    end
+    HUD.timerProgress=false
+    HUD.worldList,HUD.inWorldBatch=nil,true
+    if HUD.worldDirty then
+        HUD.worldDirty=false
+        if settings.noticeEnabled or HUD.soundWorld then HUD.syncNoticeUnits() end
+    end
+    for id,visited in pairs(HUD.buffVisited) do
+        if HUD.tick-visited>3 then
+            HUD.buffVisited[id],HUD.buffOrder[id],HUD.buffTimerCache[id]=nil,nil,nil
+        end
+    end
     if HUD.pendingPanelRestore then
         local message=HUD.finishPanelRestore(HUD.pendingPanelRestore,true)
         if HUD.page=="Builds" then
@@ -4889,13 +5315,12 @@ local function tick()
         HUD.statNotice("Игра не подтвердила смену стата. Проверь предметы.")
     end
     HUD.syncNativeRaid()
+    if not HUD.fastTimerRunning then HUD.clockMs=HUD.clockMs+1000 end
     if settings.screenEnabled then HUD.drawScreenBuffs() end
     HUD.flushCatalogEffects()
-    -- Fallback alignment after drag even if 100ms animation-step events are unavailable.
-    layoutMiniBars()
+    -- renderEnemyRoster below handles DR alignment once, including after a drag.
     -- On clients without animation-step events, fall back to 1-second timer.
     if not HUD.fastTimerRunning then
-        HUD.clockMs=HUD.clockMs+1000
         if #HUD.noticeQueue>0 then HUD.expireNotices() end
         HUD.flashTicks=HUD.flashTicks+10
         HUD.blinkPhase=flashPhaseFor("ally")
@@ -4951,6 +5376,7 @@ local function tick()
             HUD.errorDetail:Show(false)
         end
     end
+    HUD.worldList,HUD.inWorldBatch=nil,false
 end
 
 -- GUI -------------------------------------------------------------------------
@@ -4979,46 +5405,19 @@ local function createRow(i)
     r.name=make(r.root,"TM_TxtL","hud_Name"..i,46,20,160,23)
     r.hpTxt=make(r.root,"TM_TxtR","hud_HP"..i,320,20,50,23)
     r.buffIcons={}
-    for k=1,HUD.MAX_BUFF_ICONS do
-        local back=panel(r.root,"hud_BuffBack"..i.."_"..k,200+(k-1)*20,20,18,18,COLORS.warn)
-        local icon=make(r.root,"TM_Icon","hud_BuffIcon"..i.."_"..k,200+(k-1)*20,20,18,18)
-        local flashTint=panel(r.root,"hud_BuffFlashTint"..i.."_"..k,200+(k-1)*20,20,18,18,
-            {r=1,g=.8,b=.2,a=.24})
-        local flashTop=panel(r.root,"hud_BuffFlashTop"..i.."_"..k,200+(k-1)*20,20,18,2,COLORS.warn)
-        local flashBottom=panel(r.root,"hud_BuffFlashBottom"..i.."_"..k,200+(k-1)*20,36,18,2,COLORS.warn)
-        local flashLeft=panel(r.root,"hud_BuffFlashLeft"..i.."_"..k,200+(k-1)*20,20,2,18,COLORS.warn)
-        local flashRight=panel(r.root,"hud_BuffFlashRight"..i.."_"..k,216+(k-1)*20,20,2,18,COLORS.warn)
-        local timeBg=panel(r.root,"hud_BuffTimeBg"..i.."_"..k,200+(k-1)*20,26,18,12,
-            {r=.01,g=.015,b=.02,a=.85})
-        local txt=make(r.root,"TM_TxtC","hud_BuffText"..i.."_"..k,200+(k-1)*20,26,18,12)
-        local stack=make(r.root,"TM_DRText","hud_BuffStack"..i.."_"..k,200+(k-1)*20,20,18,12)
-        stack:SetTransparentInput(true)
-        back:Show(false);icon:Show(false);timeBg:Show(false);txt:Show(false);stack:Show(false)
-        flashTint:Show(false);flashTop:Show(false);flashBottom:Show(false)
-        flashLeft:Show(false);flashRight:Show(false)
-        r.buffIcons[k]={back=back,icon=icon,txt=txt,stack=stack,timeBg=timeBg,
-            flashTint=flashTint,flashTop=flashTop,flashBottom=flashBottom,
-            flashLeft=flashLeft,flashRight=flashRight}
-    end
     r.cds={}
-    for k=1,HUD.MAX_CAST_ICONS do
-        -- CD icons are siblings of member frames, so they can sit LEFT of the frame.
-        local back=panel(HUD.groupFrame,"hud_CDBack"..i.."_"..k,41+(k-1)*23,47,20,20,
-            {r=.94,g=.46,b=.12,a=1})
-        local icon=make(HUD.groupFrame,"TM_Icon","hud_CDIco"..i.."_"..k,41+(k-1)*23,47,20,20)
-        local txt=make(HUD.groupFrame,"TM_TxtC","hud_CDtime"..i.."_"..k,41+(k-1)*23,47,20,20)
-        back:Show(false);icon:Show(false);txt:Show(false)
-        r.cds[k]={back=back,icon=icon,txt=txt}
-    end
     -- Top-most transparent hit area: LMB selects ally in the game client.
     r.target=make(r.root,"TM_RowBtn","hud_Target"..i,0,0,settings.frameWidth,settings.rowHeight-5)
     -- The existing click layer doubles as the reorder surface when unlocked.
     r.dragGrip=r.target
-    -- Draw last, above HP/buff icons, without intercepting clicks or DnD.
+    -- The outline stays above icons added to the pool after the first draw.
     r.selectedOutline=HUD.createInvulnerabilityOutline(r.root,"hud_RaidSelected"..i,
         {r=1,g=.79,b=.25,a=1})
     r.invulnerabilityOutline=HUD.createInvulnerabilityOutline(r.root,"hud_InvulnFrame"..i,
         {r=.52,g=.91,b=1,a=1})
+    for _,edges in ipairs({r.selectedOutline,r.invulnerabilityOutline}) do
+        for _,edge in pairs(edges or {}) do edge:SetPriority(4) end
+    end
     layoutRow(r)
     r.root:Show(false)
     return r
@@ -5103,31 +5502,18 @@ local SIZE_SPECS={
     BuffCount={key="buffIconCount",low=1,high=10},
     Gap={key="rowSpacing",low=0,high=60}
 }
-local GENERAL_CONTROLS={"posButton","autoButton","classButton","groupHpPercent",
-    "hpButton","shieldButton","frameButton","hpHex","shieldHex","frameHex",
-    "hpApply","shieldApply","frameApply","hpSwatch","shieldSwatch","frameSwatch",
-    "sizeWidthLabel","sizeHeightLabel","sizeIconLabel","sizeBuffLabel","sizeBuffCountLabel","sizeGapLabel",
-    "sizeWidthValue","sizeHeightValue","sizeIconValue","sizeBuffValue","sizeBuffCountValue","sizeGapValue",
-    "sizeWidthDec","sizeWidthInc","sizeHeightDec","sizeHeightInc","sizeIconDec","sizeIconInc",
-    "sizeBuffDec","sizeBuffInc","sizeBuffCountDec","sizeBuffCountInc",
-    "sizeGapDec","sizeGapInc",
-    "sizeWidthApply","sizeHeightApply","sizeIconApply","sizeBuffApply","sizeBuffCountApply","sizeGapApply",
-    "partyBuffGapLabel","partyBuffGapDec","partyBuffGapInc","partyCdGapLabel","partyCdGapDec","partyCdGapInc"}
 HUD.layoutEditor={
-    PartyWidth={setting="frameWidth",caption="Ширина своей пати",low=240,high=720,step=5},
-    PartyHeight={setting="rowHeight",caption="Высота строк пати",low=58,high=120,step=2},
-    PartyBuff={setting="buffIconSize",caption="Бафы своей пати",low=12,high=72,step=1},
-    PartyBuffGap={setting="partyBuffIconGap",caption="Отступ бафов пати",low=0,high=16,step=1},
-    OverviewWidth={setting="overviewWidth",caption="Ширина обзора",low=220,high=720,step=5},
-    OverviewHeight={setting="overviewRowHeight",caption="Высота строк обзора",low=24,high=80,step=2},
-    OverviewBuff={setting="overviewBuffIconSize",caption="Бафы обзора",low=12,high=56,step=1},
-    OverviewBuffGap={setting="overviewBuffIconGap",caption="Отступ бафов обзора",low=0,high=16,step=1}
+    PartyWidth={setting="frameWidth",caption="Ширина панели",low=240,high=720,step=5},
+    PartyHeight={setting="rowHeight",caption="Высота строки",low=58,high=120,step=2},
+    PartyBuff={setting="buffIconSize",caption="Размер иконок эффектов",low=12,high=72,step=1},
+    PartyBuffGap={setting="partyBuffIconGap",caption="Отступ между эффектами",low=0,high=16,step=1},
+    OverviewWidth={setting="overviewWidth",caption="Ширина панели",low=220,high=720,step=5},
+    OverviewHeight={setting="overviewRowHeight",caption="Высота строки",low=24,high=80,step=2},
+    OverviewBuff={setting="overviewBuffIconSize",caption="Размер иконок эффектов",low=12,high=56,step=1},
+    OverviewBuffGap={setting="overviewBuffIconGap",caption="Отступ между эффектами",low=0,high=16,step=1}
 }
 HUD.layoutEditorKeys={"PartyWidth","PartyHeight","PartyBuff","PartyBuffGap",
     "OverviewWidth","OverviewHeight","OverviewBuff","OverviewBuffGap"}
-for _,code in ipairs({"PartyClass","PartyArmor","PartyShield"}) do
-    for _,part in ipairs({"Label","Dec","Value","Inc","Apply"}) do table.insert(GENERAL_CONTROLS,"size"..code..part) end
-end
 local paintBlueCheck
 -- Sidebar navigation is purely a different entry point into existing
 -- settings pages. It does not clone or reinitialize any effect/CD profile.
@@ -5162,8 +5548,8 @@ HUD.selectedSidebar="general"
 HUD.page="Layout"
 HUD.overviewEditMode=settings.rosterMode
 HUD.settingsColors={
-    window={r=.10,g=.10,b=.12,a=.98}, sidebar={r=.07,g=.08,b=.10,a=1},
-    surface={r=.13,g=.14,b=.17,a=1}, line={r=.62,g=.48,b=.24,a=1}
+    window={r=.068,g=.102,b=.141,a=.986}, sidebar={r=.048,g=.078,b=.112,a=1},
+    surface={r=.095,g=.14,b=.183,a=1}, line={r=.25,g=.70,b=.64,a=1}
 }
 function HUD.selectSettingsPage(key,page)
     local entry=HUD.sectionsByKey[key]
@@ -5236,6 +5622,7 @@ function HUD.catalogTexture(item)
     return lookup(item.iconName) or lookup(item.name)
 end
 function HUD.refreshBookIcons()
+    HUD.spellWatch=nil
     HUD.bookIcons=nil
     if HUD.settingsFrame and HUD.settingsFrame:IsVisibleEx() then
         if HUD.page=="Encyclopedia" then HUD.renderEncyclopedia() end
@@ -5280,7 +5667,7 @@ function HUD.renderAssignmentPicker()
             paintBlueCheck(row.check,item.assignment~=nil,true)
             setTxt(row.label,item.label)
             local icon=HUD.catalogTexture(item)
-            row.icon:Show(icon~=nil and pcall(function() row.icon:SetBackgroundTexture(icon) end))
+            HUD.show(row.icon,HUD.texture(row.icon,icon))
         end
     end
 end
@@ -5335,7 +5722,9 @@ function HUD.renderEncyclopedia()
         pos(w.search,7,51,listWidth-101,29)
         pos(w.clear,listWidth-88,51,81,29)
         pos(w.filter,listWidth-103,10,96,31)
+        pos(w.addButton,7,10,active and 99 or 150,31)
     end
+    setBtn(w.addButton,active and "+ Запись" or "+ Новая запись")
     setTxt(w.stats,"Записей: "..#list)
     setBtn(w.filter,HUD.encyclopediaFilter=="favorite" and "Избранное" or "Все")
 
@@ -5361,8 +5750,8 @@ function HUD.renderEncyclopedia()
         end
         local texture=HUD.catalogTexture(item)
         setBtn(row.button,short(item.label,active and 10 or 31))
-        row.button:SetVariant(i==activeIndex and 1 or 0)
-        row.icon:Show(texture~=nil and pcall(function() row.icon:SetBackgroundTexture(texture) end))
+        HUD.variant(row.button,i==activeIndex)
+        HUD.show(row.icon,HUD.texture(row.icon,texture))
     end
     if widthChanged or oldCount~=#list then
         w.scroll:ForceReposition()
@@ -5431,8 +5820,11 @@ function HUD.soundEvent(e,kind,ownCast)
         local desc=safeCall(spellLib.GetDescription,e.id)
         name=desc and desc.name
     elseif kind==3 then
-        local buff=safeCall(object.GetBuffInfo,e.buffId)
-        name=buff and buff.name
+        name=e.buffName
+        if not name then
+            local buff=HUD.liveBuff(e.buffId)
+            name=buff and buff.name
+        end
         caster=e.objectId
     end
     local key=name and HUD.Encyclopedia.NormalizeName(clean(name))
@@ -5662,7 +6054,7 @@ function HUD.readPanelActions(size)
             elseif kind==ACTION_TYPE_MOUNT then bind=avatar.BindMountSkinToActionPanel
             elseif kind==ACTION_TYPE_EMOTE then bind=avatar.BindEmoteToActionPanel
             elseif kind==ACTION_TYPE_MOUNT_METAMORPH then bind=avatar.BindMountMetamorphToActionPanel end
-            slots[i]={key=tostring(kind)..":"..tostring(key),id=id,bind=bind,
+            slots[i]={key=tostring(kind)..":"..tostring(key),id=id,bind=bind,item=kind==ACTION_TYPE_ITEM,
                 single=kind==ACTION_TYPE_MOUNT_METAMORPH}
         end
     end
@@ -5755,6 +6147,14 @@ function HUD.finishPanelRestore(job,delayed)
             index=slot
         end
         if index>=job.size or avatar.GetActionInfo(index) then return false end
+        -- A consumed item can leave an obsolete ID in the saved action bar.
+        -- BindItemToActionPanel increments the client error counter even inside pcall.
+        if old.item then
+            local lib=rawget(_G,"itemLib")
+            if lib and lib.IsItem then
+                if not safeCall(lib.IsItem,old.id) then return false end
+            elseif lib and lib.GetItemInfo and not safeCall(lib.GetItemInfo,old.id) then return false end
+        end
         local ok,result
         if old.single then ok,result=pcall(old.bind,index) else ok,result=pcall(old.bind,old.id,index) end
         if not ok or result==false then return false end
@@ -6135,7 +6535,7 @@ function HUD.renderStats()
     HUD.refreshStatQuick()
     w.root:Show(HUD.page=="Stats")
     if HUD.page~="Stats" then w.confirm=nil;w.selectOpen=false;return end
-    HUD.widgets.hint:Show(false)
+    HUD.show(HUD.widgets.hint,false)
     w.class=w.class or str(safeCall(avatar.GetClass))
     if not CLASS_NAMES[w.class] then w.class="WARRIOR" end
     for key,btn in pairs(w.classes) do btn:SetVariant(key==w.class and 1 or 0) end
@@ -6217,7 +6617,7 @@ function HUD.renderBuilds()
     local w=HUD.buildWidgets
     w.root:Show(HUD.page=="Builds")
     if HUD.page~="Builds" then HUD.buildDeleteClass=nil;w.selectOpen=false;w.exportBox:Show(false);return end
-    HUD.widgets.hint:Show(false)
+    HUD.show(HUD.widgets.hint,false)
     HUD.buildClass=HUD.buildClass or str(safeCall(avatar.GetClass))
     if not CLASS_NAMES[HUD.buildClass] then HUD.buildClass="WARRIOR" end
     HUD.buildIndex=HUD.buildIndex or 1
@@ -6317,12 +6717,12 @@ end
 function HUD.checkPetTarget()
     if not settings.petBlockEnabled then return end
     local id=safeCall(avatar.GetTarget)
-    if not id or not safeCall(object.IsExist,id) or safeCall(object.IsPlayer or unit.IsPlayer,id)==true then return end
+    if not HUD.loadedUnit(id) or safeCall(object.IsPlayer or unit.IsPlayer,id)==true then return end
     local isPet=safeCall(unit.IsPet,id)==true
     local owner=safeCall(unit.GetFollowerMaster,id)
     if not owner and isPet then owner=safeCall(unit.GetPetOwner,id) end
     if not owner and not isPet then return end
-    local class=owner and safeCall(object.IsExist,owner) and safeCall(unit.GetClass,owner)
+    local class=HUD.loadedUnit(owner) and safeCall(unit.GetClass,owner)
     local key=str(type(class)=="table" and class.className or class):upper()
     if not settings.petBlockedClasses[key] then return end
     safeCall(avatar.UnselectTarget)
@@ -6347,29 +6747,37 @@ function HUD.indexNotices()
 end
 HUD.indexNotices()
 function HUD.syncNoticeUnits()
-    local wanted={}
-    if settings.noticeEnabled and next(HUD.noticeIndex) then
-        local own=safeCall(avatar.GetId)
-        if own then wanted[own]=true end
-        for _,id in pairs(safeCall(avatar.GetUnitList) or {}) do
-            if HUD.loadedUnit(id) then wanted[id]=true end
+    local wanted,sounds={},{}
+    local notices=settings.noticeEnabled and next(HUD.noticeIndex)
+    local everyone,party,enemies=false,false,false
+    if settings.soundModuleEnabled then
+        for _,rule in pairs(settings.soundRules) do
+            if type(rule)=="table" and rule.event==3 then
+                if rule.side==2 then party=true
+                elseif rule.side==3 then enemies=true
+                else everyone=true end
+            end
         end
     end
-    local function subscribe(fn,id)
-        for _,e in ipairs({"EVENT_OBJECT_BUFF_ADDED","EVENT_OBJECT_BUFF_CHANGED","EVENT_OBJECT_BUFF_REMOVED"}) do
-            safeCall(fn,e,id)
+    local own=safeCall(avatar.GetId)
+    if own and notices then wanted[own]=true end
+    if own and (party or everyone) then sounds[own]=true end
+    HUD.soundWorld=everyone or enemies
+    HUD.soundParty=party
+    if notices or HUD.soundWorld then
+        for _,id in pairs(HUD.visibleUnits()) do
+            if HUD.loadedUnit(id) then
+                if notices then wanted[id]=true end
+                if everyone or (enemies and safeCall(object.IsEnemy,id)) then sounds[id]=true end
+            end
         end
     end
+    HUD.soundUnits=sounds
     for id in pairs(HUD.noticeUnits or {}) do
-        if not wanted[id] then
-            HUD.noticeSeen[id]=nil
-            if not HUD.personalSubscribed[id] then subscribe(common.DisablePersonalEvent,id) end
-        end
-    end
-    for id in pairs(wanted) do
-        if not (HUD.noticeUnits or {})[id] and not HUD.personalSubscribed[id] then subscribe(common.EnablePersonalEvent,id) end
+        if not wanted[id] then HUD.noticeSeen[id]=nil end
     end
     HUD.noticeUnits=wanted
+    HUD.syncPersonalEvents()
 end
 function HUD.drawNotices()
     if not HUD.noticeUI then return end
@@ -6384,6 +6792,7 @@ function HUD.drawNotices()
         line:Show(msg~=nil)
         if msg then
             pos(line,0,30+(i-1)*(size+7),720,size+7)
+            HUD.widgetCache(line).text=nil
             line:SetFormat('<html fontname="AllodsWest" fontsize="'..size..'" color="0xff'..HUD.noticeColors[msg.color][2]..'" alignx="center" aligny="middle" shadow="1" outline="2"><r name="value"/></html>')
             setTxt(line,msg.text)
         end
@@ -6420,7 +6829,7 @@ function HUD.noticeEvent(e,removed)
         local b
         local name=e.buffName
         if not name and not removed then
-            b=safeCall(object.GetBuffInfo,bid)
+            b=HUD.liveBuff(bid)
             name=b and b.name
         end
         if not name then return end
@@ -6429,7 +6838,7 @@ function HUD.noticeEvent(e,removed)
         if removed then
             stacks=1
         else
-            b=b or safeCall(object.GetBuffInfo,bid)
+            b=b or HUD.liveBuff(bid)
             if not b then return end
             stacks=math.max(1,tonumber(b.stackCount) or 1)
             if old and old.rules==rules and old.stacks==stacks then return end
@@ -6524,7 +6933,7 @@ function HUD.renderNotices()
     if HUD.page~="Notices" then return end
     for i,line in ipairs(w.rows) do
         line.toggle:SetVariant(line.on and 1 or 0)
-        setBtn(line.toggle,(line.on and "[V] " or "[ ] ")..HUD.noticeRows[i])
+        setBtn(line.toggle,HUD.noticeRows[i])
         setBtn(line.tint,HUD.noticeColors[line.color][1])
     end
     setBtn(w.size,"Шрифт "..settings.noticeSize)
@@ -6854,14 +7263,13 @@ function HUD.renderAcceptEntries()
     for i,w in ipairs(HUD.acceptEntryRows) do
         local name=items[offset+i]
         w:Show(name~=nil)
-        if name then setBtn(w,(name:sub(1,1)=="~" and "[ ] " or "[V] ")..name:gsub("^~","")) end
+        if name then w:SetVariant(name:sub(1,1)=="~" and 0 or 1);setBtn(w,(name:gsub("^~",""))) end
     end
     HUD.acceptListPrev:Show(offset>0)
     HUD.acceptListNext:Show(offset+8<#items)
 end
 function HUD.paintAcceptCheck(check,enabled)
-    check.back:SetBackgroundColor(enabled and HUD.settingsColors.line or {r=.28,g=.28,b=.30,a=1})
-    check.tick:Show(enabled)
+    paintBlueCheck(check,enabled,true)
 end
 function HUD.renderAccept()
     local visible=HUD.page=="Accept"
@@ -6922,12 +7330,22 @@ function HUD.renderScreenSettings()
     if HUD.settingsFrame.SetFade then HUD.settingsFrame:SetFade(visible and HUD.screenArrange and .35 or 1) end
     local placement=HUD.settingsFrame:GetPlacementPlain()
     local width=visible and 1040 or (HUD.page=="Builds" and HUD.buildExpanded and 1250 or 838)
-    if placement.sizeX~=width then placement.sizeX=width;HUD.settingsFrame:SetPlacementPlain(placement) end
+    local screen=safeCall(common.GetPosConverterParams) or {}
+    local x,y=placement.posX or 0,placement.posY or 0
+    if screen.fullVirtualSizeX and screen.fullVirtualSizeX>0 then
+        x=math.max(0,math.min(x,screen.fullVirtualSizeX-width))
+    end
+    if screen.fullVirtualSizeY and screen.fullVirtualSizeY>0 then
+        y=math.max(0,math.min(y,screen.fullVirtualSizeY-placement.sizeY))
+    end
+    if placement.sizeX~=width or placement.posX~=x or placement.posY~=y then
+        pos(HUD.settingsFrame,x,y,width,placement.sizeY)
+    end
     pos(HUD.settingsToolbar,0,0,width,40)
-    pos(HUD.settingsHeader,6,5,width-375,30)
-    pos(HUD.previewButton,width-356,5,128,30)
-    pos(HUD.partyButton,width-222,5,128,30)
-    pos(HUD.settingsClose,width-56,5,44,30)
+    pos(HUD.settingsHeader,6,5,width-331,30)
+    pos(HUD.previewButton,width-319,5,128,30)
+    pos(HUD.partyButton,width-185,5,128,30)
+    pos(HUD.settingsClose,width-39,5,30,30)
     pos(HUD.settingsDivider,7,39,width-15,1)
     pos(HUD.settingsBody,229,0,width-238,822)
     HUD.screenPanel:Show(visible)
@@ -6945,13 +7363,13 @@ function HUD.renderScreenSettings()
     w.Enable:Show(false)
     pos(w.Arrange,10,10,746,31)
     setBtn(w.Enable,"Экранные бафы: "..state(settings.screenEnabled))
-    setBtn(w.Precise,"Точная проверка имён бафов: "..state(settings.screenPreciseNames))
-    setBtn(w.Arrange,"Расстановка на экране: "..state(HUD.screenArrange))
+    HUD.toggleLabel(w.Precise,"Точная проверка имён бафов",settings.screenPreciseNames)
+    HUD.toggleLabel(w.Arrange,"Расстановка на экране",HUD.screenArrange)
     local current=HUD.screenIndex==0 and HUD.screenContainer or f.container or 1
     HUD.screenContainer=current
     setBtn(w.Container,"Контейнер "..current.."  v")
     setBtn(w.Form,(f.name or ("Панель "..(HUD.screenPanelNumbers[HUD.screenIndex] or 1))).."  v")
-    setBtn(w.PanelOn,f.enabled==false and "Панель: выкл" or "Панель: вкл")
+    HUD.toggleLabel(w.PanelOn,"Панель",f.enabled~=false)
     setBtn(w.Direction,HUD.screenDirections[f.direction or 1])
     local d=HUD.screenDraft
     setBtn(w.Precision,({"Таймер: секунды","Десятые в конце","Десятые всегда"})[d.precision or 1])
@@ -7054,8 +7472,8 @@ end
 local function renderSettings()
     if not HUD.settingsFrame then return end
     local disabled=HUD.settingsModuleDisabled()
-    HUD.settingsBody:Show(not disabled)
-    HUD.disabledSettings:Show(disabled)
+    HUD.show(HUD.settingsBody,not disabled)
+    HUD.show(HUD.disabledSettings,disabled)
     local active=HUD.sectionsByKey[HUD.selectedSidebar]
     local currentTabs=active.pages
     local visibleTab={}
@@ -7063,26 +7481,25 @@ local function renderSettings()
     for _,t in ipairs(tabs) do
         local btn=HUD.widgets.tabs[t]
         local index=visibleTab[t]
-        btn:Show(index~=nil and #currentTabs>1)
+        HUD.show(btn,index~=nil and #currentTabs>1)
         if index and #currentTabs>1 then
             local width=math.floor((566-6*(#currentTabs-1))/#currentTabs)
             pos(btn,17+(index-1)*(width+6),73,width,28)
-            btn:SetVariant(t==HUD.page and 1 or 0)
+            HUD.variant(btn,t==HUD.page)
         end
     end
     for _,entry in ipairs(HUD.sidebarSections) do
         local tab=HUD.sidebarNav[entry.key]
-        tab:SetVariant(active==entry and 1 or 0)
+        HUD.variant(tab,active==entry)
         local check=HUD.sidebarChecks[entry.key]
         if check then paintBlueCheck(check,settings[HUD.sidebarModuleSettings[entry.key]]==true,true) end
     end
     setTxt(HUD.sidebarPageTitle,active.text)
     local preview=HUD.viewMode~="party"
-    setBtn(HUD.previewButton,preview and "[ПРОСМОТР]" or "ПРОСМОТР")
-    setBtn(HUD.partyButton,preview and "ИГРА" or "[ИГРА]")
-    HUD.previewButton:SetVariant(preview and 1 or 0)
-    HUD.partyButton:SetVariant(preview and 0 or 1)
-    for _,category in pairs(HUD.widgets.overviewCategory) do category:Show(false) end
+
+    HUD.variant(HUD.previewButton,preview)
+    HUD.variant(HUD.partyButton,not preview)
+    for _,category in pairs(HUD.widgets.overviewCategory) do HUD.show(category,false) end
     local general=(HUD.page=="General")
     local layoutPage=(HUD.page=="Layout")
     local sharePage=(HUD.page=="Share")
@@ -7091,12 +7508,12 @@ local function renderSettings()
     local drPage=(HUD.page=="Diminishing")
     local listPage=HUD.page=="Effects" or HUD.page=="Alerts" or HUD.page=="Cooldowns"
     local targetCooldowns=HUD.page=="Cooldowns" and HUD.settingsContext=="target"
-    HUD.widgets.hint:Show(HUD.page~="Notices" and HUD.page~="ScreenBuffs" and HUD.page~="Accept" and HUD.page~="Sounds" and not targetCooldowns and not overviewPage and not drPage and HUD.page~="Encyclopedia" and HUD.page~="Filters")
+    HUD.show(HUD.widgets.hint,HUD.page~="Notices" and HUD.page~="ScreenBuffs" and HUD.page~="Accept" and HUD.page~="Sounds" and not targetCooldowns and not overviewPage and not drPage and HUD.page~="Encyclopedia" and HUD.page~="Filters")
     local mobCooldowns=HUD.targetProfile=="mob"
     local playersTab=HUD.widgets.overviewCategory.enemy
     local mobsTab=HUD.widgets.overviewCategory.mob
-    playersTab:Show(targetCooldowns)
-    mobsTab:Show(targetCooldowns)
+    HUD.show(playersTab,targetCooldowns)
+    HUD.show(mobsTab,targetCooldowns)
     if targetCooldowns then
         setBtn(mobsTab,ROSTER_MODE_LABELS.mob)
         setBtn(playersTab,"Игроки")
@@ -7105,38 +7522,38 @@ local function renderSettings()
         pos(mobsTab,161,106,134,28)
     end
     if HUD.page=="Effects" and HUD.settingsContext=="target" then
-        HUD.widgets.hint:Show(false)
+        HUD.show(HUD.widgets.hint,false)
         for i,mode in ipairs({"ally","mob"}) do
             local tab=HUD.widgets.overviewCategory[mode]
             pos(tab,17+(i-1)*144,106,134,28)
             setBtn(tab,mode=="ally" and "Игроки" or ROSTER_MODE_LABELS[mode])
             tab:SetVariant(mode==HUD.overviewEditMode and 1 or 0)
-            tab:Show(true)
+            HUD.show(tab,true)
         end
     end
-    HUD.widgets.cooldownPriorityTitle:Show(HUD.page=="Cooldowns")
-    HUD.widgets.edit:Show(false)
-    HUD.widgets.add:Show(false)
-    HUD.widgets.remove:Show(false)
-    HUD.widgets.count:Show(listPage)
-    HUD.widgets.effectKindButton:Show(false)
+    HUD.show(HUD.widgets.cooldownPriorityTitle,HUD.page=="Cooldowns")
+    HUD.show(HUD.widgets.edit,false)
+    HUD.show(HUD.widgets.add,false)
+    HUD.show(HUD.widgets.remove,false)
+    HUD.show(HUD.widgets.count,listPage)
+    HUD.show(HUD.widgets.effectKindButton,false)
     if HUD.page=="Effects" then
         setTxt(HUD.widgets.hint,HUD.settingsContext=="target" and
             "Общий список эффектов для врагов, союзников и мобов. Введи эффект один раз." or
             "Эффекты своей пати. Отдельны от общего списка Обзора.")
     end
-    for _,w in ipairs(HUD.widgets.list) do w:Show(listPage) end
+    for _,w in ipairs(HUD.widgets.list) do HUD.show(w,listPage) end
     for i,w in ipairs(HUD.widgets.deleteButtons) do
-        w:Show(false)
-        HUD.widgets.cooldownSliders[i]:Show(false)
-        HUD.widgets.cooldownPriorityValues[i]:Show(false)
-        HUD.widgets.cooldownSideButtons[i]:Show(false)
+        HUD.show(w,false)
+        HUD.show(HUD.widgets.cooldownSliders[i],false)
+        HUD.show(HUD.widgets.cooldownPriorityValues[i],false)
+        HUD.show(HUD.widgets.cooldownSideButtons[i],false)
         HUD.widgets.cooldownSliderItems[i]=nil
     end
     local flashPage=(HUD.page=="Effects")
-    HUD.widgets.effectSummary:Show(flashPage)
-    for _,w in ipairs(HUD.widgets.contextEffectTune or {}) do w:Show(flashPage) end
-    for _,w in ipairs(HUD.widgets.contextCdTune or {}) do w:Show(HUD.page=="Cooldowns") end
+    HUD.show(HUD.widgets.effectSummary,flashPage)
+    for _,w in ipairs(HUD.widgets.contextEffectTune or {}) do HUD.show(w,flashPage) end
+    for _,w in ipairs(HUD.widgets.contextCdTune or {}) do HUD.show(w,HUD.page=="Cooldowns") end
     if flashPage then
         setTxt(HUD.widgets.contextEffectSizeLabel,"Размер бафов: "..tostring(
             HUD.settingsContext=="party" and settings.buffIconSize or settings.overviewBuffIconSize).." px")
@@ -7148,84 +7565,88 @@ local function renderSettings()
         setTxt(HUD.widgets.contextCdGapLabel,"Отступ КД: "..tostring(
             HUD.settingsContext=="party" and settings.partyCooldownIconGap or settings.overviewCooldownIconGap).." px")
     end
-    for i,w in ipairs(HUD.widgets.effectColumnHeaders) do
-        w:Show(flashPage and i>2)
-        if flashPage and i==1 then
-            setTxt(w,HUD.settingsContext=="party" and "ПАТИ" or "ОБЗОР")
-        end
-    end
-    for _,w in ipairs(HUD.widgets.effectSelectButtons) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.effectSelectionMarks) do w:Show(false) end
-    for _,u in ipairs(HUD.widgets.effectAllyUi) do paintBlueCheck(u,false,false) end
-    for _,u in ipairs(HUD.widgets.effectEnemyUi) do paintBlueCheck(u,false,false) end
-    for _,u in ipairs(HUD.widgets.effectSideUi) do u:Show(false) end
+    for _,w in ipairs(HUD.widgets.effectColumnHeaders) do HUD.show(w,flashPage) end
+    for _,w in ipairs(HUD.widgets.effectSelectButtons) do HUD.show(w,false) end
+    for _,w in ipairs(HUD.widgets.effectSelectionMarks) do HUD.show(w,false) end
+    for _,u in ipairs(HUD.widgets.effectSideUi) do HUD.show(u,false) end
     for _,u in ipairs(HUD.widgets.effectFlashUi) do paintBlueCheck(u,false,false) end
     for _,u in ipairs(HUD.widgets.effectFrameUi) do paintBlueCheck(u,false,false) end
-    for _,w in ipairs(HUD.widgets.effectMiniIcons) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.effectMiniFallbacks) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.flashToggleButtons) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.flashToggleLabels) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.flashColorButtons) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.flashSwatches) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.flashBacks) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.frameFlashBacks) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.frameFlashChecks) do w:Show(false) end
-    for _,w in ipairs(HUD.widgets.frameFlashLabels) do w:Show(false) end
+    for _,w in ipairs(HUD.widgets.effectMiniIcons) do HUD.show(w,false) end
+    for _,w in ipairs(HUD.widgets.effectMiniFallbacks) do HUD.show(w,false) end
+    for _,w in ipairs(HUD.widgets.flashColorButtons) do HUD.show(w,false) end
+    for _,w in ipairs(HUD.widgets.flashSwatches) do HUD.show(w,false) end
     for _,w in ipairs({HUD.widgets.flashHint,HUD.widgets.flashSelection,
         HUD.widgets.flashHex,HUD.widgets.flashApply,HUD.widgets.flashSwatch,
         HUD.widgets.flashSpeed,HUD.widgets.flashSpeedDec,
-        HUD.widgets.flashSpeedInc,HUD.widgets.flashSpeedRange}) do w:Show(flashPage) end
-    HUD.widgets.effectScopeButton:Show(false)
-    if HUD.widgets.openEncyclopedia then HUD.widgets.openEncyclopedia:Show(listPage) end
-    HUD.widgets.saveAssignments:Show(listPage)
+        HUD.widgets.flashSpeedInc,HUD.widgets.flashSpeedRange}) do HUD.show(w,flashPage) end
+    HUD.show(HUD.widgets.effectScopeButton,false)
+    if HUD.widgets.openEncyclopedia then HUD.show(HUD.widgets.openEncyclopedia,listPage) end
+    HUD.show(HUD.widgets.saveAssignments,listPage)
     if listPage then setBtn(HUD.widgets.saveAssignments,"Сохранить назначения") end
     if flashPage then
         setBtn(HUD.widgets.effectScopeButton,HUD.settingsContext=="party" and "СВОЯ ПАТИ" or "ОБЩИЙ ОБЗОР")
     end
-    HUD.widgets.flashFrameToggle:Show(false)
-    HUD.widgets.prevPage:Show(listPage)
-    HUD.widgets.nextPage:Show(listPage)
-    HUD.raidSettingsScroll:Show(general)
-    HUD.raidSettingsToggle:Show(general)
-    HUD.raidSizePanel:Show(general and HUD.raidSettingsExpanded)
-    setBtn(HUD.raidSettingsToggle,(HUD.raidSettingsExpanded and "- " or "+ ").."Размеры панели и иконок")
-    if general then HUD.widgets.hint:Show(false) end
-    for _,key in ipairs(GENERAL_CONTROLS) do HUD.widgets[key]:Show(general) end
-    for i,widget in ipairs(HUD.widgets.raidControls) do
-        widget:Show(general and i~=1)
-        local key=({"showGroup","raidShow1","raidShow2"})[i]
-        setBtn(widget,({"Панель рейда","Группа 1–6","Группа 7–12"})[i]..": "..(settings[key] and "ВКЛ" or "ВЫКЛ"))
+    HUD.show(HUD.widgets.flashFrameToggle,false)
+    HUD.show(HUD.widgets.prevPage,listPage)
+    HUD.show(HUD.widgets.nextPage,listPage)
+    HUD.show(HUD.raidSettingsScroll,general)
+    HUD.show(HUD.raidContent,general)
+    if general then
+        local expanded=HUD.raidSettingsExpanded
+        HUD.show(HUD.raidSizePanel,expanded)
+        if HUD.raidContentExpanded~=expanded then
+            HUD.raidContentExpanded=expanded
+            pos(HUD.raidContent,0,0,574,expanded and 798 or 680)
+            HUD.raidSettingsScroll:ForceReposition()
+            if not expanded then HUD.raidSettingsScroll:SetContainerOffset(0) end
+        end
+        HUD.variant(HUD.raidSettingsToggle,expanded)
+        setBtn(HUD.raidSettingsToggle,expanded and "Свернуть размеры панели и иконок" or "+  Размеры панели и иконок")
+        HUD.show(HUD.widgets.hint,false)
+        HUD.toggleLabel(HUD.widgets.raidControls[1],"Группа 1–6",settings.raidShow1)
+        HUD.toggleLabel(HUD.widgets.raidControls[2],"Группа 7–12",settings.raidShow2)
+        paintBlueCheck(HUD.widgets.nativeRaidCheck,settings.showNativeRaid~=false,true)
     end
-    HUD.widgets.nativeRaidLabel:Show(general)
-    paintBlueCheck(HUD.widgets.nativeRaidCheck,settings.showNativeRaid~=false,general)
-    for _,w in ipairs(HUD.widgets.layoutControls or {}) do w:Show(layoutPage) end
-    HUD.widgets.previewTip:Show(false)
+    HUD.show(HUD.widgets.previewTip,false)
+    local layoutTop=82
+    for i,group in ipairs(HUD.widgets.layoutPanels) do
+        HUD.show(group.group,layoutPage)
+        if layoutPage then
+            local enabled=(i==1 and settings.showGroup) or (i==2 and settings.showEnemyRoster)
+            local height=enabled and 258 or 86
+            pos(group.group,17,layoutTop,566,height)
+            HUD.show(group.box,enabled)
+            HUD.show(group.disabled,not enabled)
+            layoutTop=layoutTop+height+15
+        end
+    end
+    HUD.show(HUD.widgets.layoutGuide,layoutPage)
     if layoutPage then
-        setTxt(HUD.widgets.hint,"Размеры и отступы панелей")
-        setBtn(HUD.widgets.layoutLock,"ПЕРЕТАСКИВАНИЕ ОКОН: "..(settings.dragUnlocked and "ВКЛ" or "ВЫКЛ"))
+        HUD.show(HUD.widgets.hint,false)
+        pos(HUD.widgets.layoutGuide,22,layoutTop,553,58)
+        HUD.toggleLabel(HUD.widgets.layoutLock,"Перемещение рейда",settings.dragUnlocked)
+        HUD.toggleLabel(HUD.widgets.layoutTargetLock,"Перемещение целей",settings.overviewDragUnlocked)
         for _,key in ipairs(HUD.layoutEditorKeys) do
-            local item=HUD.layoutEditor[key]
-            local w=HUD.widgets.layoutValues[key]
-            setTxt(w,item.caption..": "..tostring(settings[item.setting]).." px")
+            setTxt(HUD.widgets.layoutValues[key],tostring(settings[HUD.layoutEditor[key].setting]).." px")
         end
     end
     HUD.renderAccept()
     HUD.renderScreenSettings()
     HUD.renderBuilds()
     HUD.renderStats()
-    HUD.petPanel:Show(HUD.page=="Pets")
+    HUD.show(HUD.petPanel,HUD.page=="Pets")
     if HUD.page=="Pets" then
-        HUD.widgets.hint:Show(false)
+        HUD.show(HUD.widgets.hint,false)
         for key,check in pairs(HUD.petChecks) do
             paintBlueCheck(check,settings.petBlockedClasses[key]==true,true)
         end
     end
     HUD.renderNotices()
     HUD.renderSounds()
-    for _,w in ipairs(HUD.widgets.shareControls or {}) do w:Show(sharePage) end
-    for _,w in ipairs(HUD.widgets.markControls or {}) do w:Show(markPage) end
-    for _,w in ipairs(HUD.widgets.overviewControls or {}) do w:Show(overviewPage) end
-    for _,w in ipairs(HUD.widgets.targetFilterControls) do w:Show(HUD.page=="Filters") end
+    for _,w in ipairs(HUD.widgets.shareControls or {}) do HUD.show(w,sharePage) end
+    for _,w in ipairs(HUD.widgets.markControls or {}) do HUD.show(w,markPage) end
+    for _,w in ipairs(HUD.widgets.overviewControls or {}) do HUD.show(w,overviewPage) end
+    for _,w in ipairs(HUD.widgets.targetFilterControls) do HUD.show(w,HUD.page=="Filters") end
     if HUD.page=="Filters" and not HUD.targetFiltersLoaded then
         for suffix,widget in pairs(HUD.widgets.targetFilters) do
             local names={}
@@ -7235,36 +7656,38 @@ local function renderSettings()
         end
         HUD.targetFiltersLoaded=true
     end
-    for _,w in ipairs(HUD.widgets.drControls) do w:Show(drPage) end
-    HUD.widgets.drToggle:Show(false)
+    for _,w in ipairs(HUD.widgets.drControls) do HUD.show(w,drPage) end
+    HUD.show(HUD.widgets.drToggle,false)
     if drPage then
         setBtn(HUD.widgets.drToggle,"Диминишинг в целях: "..(settings.overviewShowDiminishing and "ВКЛ" or "ВЫКЛ"))
         setTxt(HUD.widgets.drSize,"Размер иконок: "..settings.overviewDiminishingIconSize.." px")
-        setBtn(HUD.widgets.drTimerToggle,"Таймеры: "..(settings.drShowTimers and "ВКЛ" or "ВЫКЛ"))
-        setBtn(HUD.widgets.drBlinkToggle,"Мигание иммунитета: "..(settings.drBlink and "ВКЛ" or "ВЫКЛ"))
+        HUD.toggleLabel(HUD.widgets.drTimerToggle,"Таймеры",settings.drShowTimers)
+        HUD.toggleLabel(HUD.widgets.drBlinkToggle,"Мигание иммунитета",settings.drBlink)
         for kind,control in pairs(HUD.widgets.drKinds) do
-            setBtn(control,HUD.drLabels[kind]..(settings.drKinds[kind]==false and "  -" or "  +"))
+            HUD.toggleLabel(control,HUD.drLabels[kind],settings.drKinds[kind]~=false)
         end
     end
     HUD.renderEncyclopedia()
     HUD.renderAssignmentPicker()
     local itemPage=HUD.page=="Items"
-    HUD.itemOverlaySettings:Show(itemPage)
-    HUD.inspectLabel:Show(itemPage and settings.itemOverlayEnabled)
-    setBtn(HUD.itemOverlaySwitch,settings.itemOverlayEnabled and "Скрыть подписи предметов" or "Показать подписи предметов")
-    if itemPage then HUD.widgets.hint:Show(false) end
+    HUD.show(HUD.itemOverlaySettings,itemPage)
+    HUD.show(HUD.inspectLabel,itemPage and settings.itemOverlayEnabled)
+    HUD.show(HUD.itemLegend,itemPage and settings.itemOverlayEnabled)
+    if itemPage then pos(HUD.itemOverlaySettings,17,92,566,settings.itemOverlayEnabled and 270 or 54) end
+    HUD.toggleLabel(HUD.itemOverlaySwitch,"Подписи предметов",settings.itemOverlayEnabled)
+    if itemPage then HUD.show(HUD.widgets.hint,false) end
     for _,field in ipairs(HUD.itemOverlayFields) do
         paintBlueCheck(field.check,not settings.itemOverlayHidden[field.key],itemPage and settings.itemOverlayEnabled)
-        field.label:Show(itemPage and settings.itemOverlayEnabled)
+        HUD.show(field.label,itemPage and settings.itemOverlayEnabled)
     end
     local minimapPage=HUD.page=="Minimap"
-    HUD.minimapSettings:Show(minimapPage)
-    setBtn(HUD.widgets.minimapToggle,settings.minimapAllies and "Скрыть союзников" or "Показать союзников")
-    setBtn(HUD.widgets.dominationMapToggle,settings.minimapDomination and "Бафы Доминиона: вкл." or "Бафы Доминиона: выкл.")
-    if minimapPage then HUD.widgets.hint:Show(false) end
+    HUD.show(HUD.minimapSettings,minimapPage)
+    HUD.toggleLabel(HUD.widgets.minimapToggle,"Союзники на миникарте",settings.minimapAllies)
+    HUD.toggleLabel(HUD.widgets.dominationMapToggle,"Бафы Доминиона",settings.minimapDomination)
+    if minimapPage then HUD.show(HUD.widgets.hint,false) end
     local manualPage=HUD.page=="ManualMarks"
-    HUD.manualMarkSettings:Show(manualPage)
-    if manualPage then HUD.widgets.hint:Show(false) end
+    HUD.show(HUD.manualMarkSettings,manualPage)
+    if manualPage then HUD.show(HUD.widgets.hint,false) end
     HUD.renderManualMarkPanel()
     local panelVisible=settings.manualMarksEnabled and settings.manualMarkPanelVisible
     setBtn(HUD.widgets.manualMarksToggle,panelVisible and "Скрыть панель" or "Показать панель")
@@ -7274,27 +7697,27 @@ local function renderSettings()
         setTxt(field.label,field.caption.."  "..(settings[field.key]/field.divisor))
     end
     if not markPage then HUD.markMenuOpen=false end
-    HUD.widgets.markMenu:Show(markPage and HUD.markMenuOpen==true)
-    HUD.widgets.markEnabled:Show(false)
+    HUD.show(HUD.widgets.markMenu,markPage and HUD.markMenuOpen==true)
+    HUD.show(HUD.widgets.markEnabled,false)
     if markPage then
         local prof=selectedMarkProfile()
         local st=MARK_STYLES[prof.style] or MARK_STYLES.classic
-        setTxt(HUD.widgets.hint,"Одна 3D-метка для ЛЮБОЙ выбранной цели: союзник, враг или моб.")
+        setTxt(HUD.widgets.hint,"Метка над выбранной целью. Подходит для игроков и мобов.")
         setBtn(HUD.widgets.markEnabled,"3D-МЕТКА: "..(settings.showTargetMark and "ВКЛ" or "ВЫКЛ"))
         for key,row in pairs(HUD.widgets.markChoices) do row:SetVariant(key==prof.style and 1 or 0) end
-        setBtn(HUD.widgets.markStyle,"СТИЛЬ: "..st.label.."  v")
-        setBtn(HUD.widgets.markColorMode,"ЦВЕТ: "..(prof.colorMode=="class" and "ПО КЛАССУ" or "СВОЙ"))
-        setBtn(HUD.widgets.markPulse,"ПУЛЬСАЦИЯ: "..(prof.pulse and "ВКЛ" or "ВЫКЛ"))
+        setBtn(HUD.widgets.markStyle,"Стиль: "..st.label.."  v")
+        setBtn(HUD.widgets.markColorMode,"Цвет: "..(prof.colorMode=="class" and "по классу" or "свой"))
+        HUD.toggleLabel(HUD.widgets.markPulse,"Пульсация",prof.pulse)
         setTxt(HUD.widgets.markScaleLabel,"Размер: "..tostring(prof.size).."%")
         setTxt(HUD.widgets.markXLabel,"Смещение X: "..tostring(prof.offsetX).." px")
         setTxt(HUD.widgets.markYLabel,"Высота: "..string.format("%.1f",prof.offsetY/10).." м")
-        HUD.widgets.markHex:Show(prof.colorMode=="custom")
-        HUD.widgets.markHexApply:Show(prof.colorMode=="custom")
+        HUD.show(HUD.widgets.markHex,prof.colorMode=="custom")
+        HUD.show(HUD.widgets.markHexApply,prof.colorMode=="custom")
         if HUD.markHexDisplayedKind~="universal" then
             HUD.widgets.markHex:SetText(ws(prof.color))
             HUD.markHexDisplayedKind="universal"
         end
-        HUD.widgets.markSwatch:SetBackgroundColor(color(prof.color))
+        HUD.tint(HUD.widgets.markSwatch,color(prof.color))
         -- Texture previews were empty white squares in some Allods clients;
         -- a clear style label is more useful. The real marker is shown in 3D.
         setTxt(HUD.widgets.markPreview,st.label.." — одна метка на любой цели.\nРазмеры и пропорции восстановлены по BuffAnnounce; высота регулируется отдельно.")
@@ -7302,8 +7725,8 @@ local function renderSettings()
             HUD.markInfo or "Выбери любую цель — общая метка появится на ней.")
     end
     local editOverviewBuff=overviewPage and settings.overviewClassBuffMode
-    HUD.widgets.overviewClassBuffInput:Show(editOverviewBuff)
-    HUD.widgets.overviewClassBuffApply:Show(editOverviewBuff)
+    HUD.show(HUD.widgets.overviewClassBuffInput,editOverviewBuff)
+    HUD.show(HUD.widgets.overviewClassBuffApply,editOverviewBuff)
     if editOverviewBuff and HUD.displayedOverviewClassBuff~=settings.overviewClassBuffName then
         HUD.widgets.overviewClassBuffInput:SetText(ws(settings.overviewClassBuffName))
         HUD.displayedOverviewClassBuff=settings.overviewClassBuffName
@@ -7311,13 +7734,12 @@ local function renderSettings()
         HUD.displayedOverviewClassBuff=nil
     end
     if overviewPage then
-        paintBlueCheck(HUD.widgets.overviewShow,false,false)
-        setBtn(HUD.widgets.overviewClick,"ЛКМ ВЫБИРАЕТ ЦЕЛЬ: "..(settings.overviewClickTarget and "ДА" or "НЕТ"))
-        setBtn(HUD.widgets.overviewClass,"ЗНАЧОК ЦЕЛИ: "..(settings.overviewShowAspect==true and "АСПЕКТ"
-            or editOverviewBuff and "СВОЙ БАФ" or settings.overviewShowClass and "КЛАСС" or "СКРЫТ"))
-        setBtn(HUD.widgets.overviewArmor,"БРОНЯ В ЦЕЛЯХ: "..(settings.overviewShowArmor and "ВКЛ" or "ВЫКЛ"))
-        setBtn(HUD.widgets.partyArmorButton,"БРОНЯ В ГРУППЕ: "..(settings.showPartyArmor and "ВКЛ" or "ВЫКЛ"))
-        setBtn(HUD.widgets.overviewPercent,"ПРОЦЕНТЫ HP: "..(settings.overviewShowHpPercent and "ВКЛ" or "ВЫКЛ"))
+        pos(HUD.widgets.overviewClass,17,187,editOverviewBuff and 207 or 566,32)
+        HUD.toggleLabel(HUD.widgets.overviewClick,"Выбирать цель левой кнопкой мыши",settings.overviewClickTarget)
+        setBtn(HUD.widgets.overviewClass,"Значок цели: "..(settings.overviewShowAspect==true and "аспект"
+            or editOverviewBuff and "свой баф" or settings.overviewShowClass and "класс" or "скрыт"))
+        HUD.toggleLabel(HUD.widgets.overviewArmor,"Броня в целях",settings.overviewShowArmor)
+        HUD.toggleLabel(HUD.widgets.overviewPercent,"Здоровье в процентах",settings.overviewShowHpPercent)
         paintBlueCheck(HUD.widgets.overviewPetsCheck,settings.overviewShowPets==true,true)
         HUD.widgets.overviewWidthValue:SetText(ws(tostring(settings.overviewWidth)))
         HUD.widgets.overviewHeightValue:SetText(ws(tostring(settings.overviewRowHeight)))
@@ -7328,8 +7750,8 @@ local function renderSettings()
         HUD.widgets.overviewDarkenValue:SetText(ws(tostring(settings.overviewDarken)))
         HUD.widgets.overviewGradientValue:SetText(ws(tostring(settings.overviewGradient)))
         setTxt(HUD.widgets.overviewBuffSizeLabel,"Бафы: "..tostring(settings.overviewBuffIconSize).." px")
-        setTxt(HUD.widgets.overviewBuffGapLabel,"Шаг бафов: "..tostring(settings.overviewBuffIconGap).." px")
-        setTxt(HUD.widgets.overviewCdGapLabel,"Шаг КД: "..tostring(settings.overviewCooldownIconGap).." px")
+        setTxt(HUD.widgets.overviewBuffGapLabel,"Шаг бафов: "..tostring(settings.overviewBuffIconGap))
+        setTxt(HUD.widgets.overviewCdGapLabel,"Шаг КД: "..tostring(settings.overviewCooldownIconGap))
     end
     if sharePage then
         setBtn(HUD.widgets.shareScopeButton,"Экспорт: "..shareLabel(HUD.shareExportScope))
@@ -7338,25 +7760,25 @@ local function renderSettings()
         -- Place success/error feedback immediately below the export button;
         -- on smaller screens the status widget at the bottom may be off-screen.
         setTxt(HUD.widgets.shareExportHelp,HUD.shareStatus)
-        setTxt(HUD.widgets.hint,"Код PartyHUD (APH1). Коды ADSC / Universe ещё не поддерживаются.")
+        setTxt(HUD.widgets.hint,"Код Hoshi HUD (APH1). Для обмена используйте тот же формат.")
     end
     local cooldownPage=(HUD.page=="Cooldowns")
-    HUD.widgets.cdEntryModeButton:Show(false)
-    HUD.widgets.cdEntryHelp:Show(false)
-    HUD.widgets.cdScopeButton:Show(false)
+    HUD.show(HUD.widgets.cdEntryModeButton,false)
+    HUD.show(HUD.widgets.cdEntryHelp,false)
+    HUD.show(HUD.widgets.cdScopeButton,false)
     if cooldownPage then setBtn(HUD.widgets.cdScopeButton,
         HUD.settingsContext=="party" and "КД: СВОЯ ПАТИ" or ("КД: "..(PROFILE_CAPTION[HUD.targetProfile] or "ОБЗОР"))) end
     local alertPage=(HUD.page=="Alerts")
     for _,w in ipairs({HUD.widgets.alertControlsButton,HUD.widgets.alertDispellableButton,
         HUD.widgets.alertColorButton,HUD.widgets.alertHex,HUD.widgets.alertApply,
-        HUD.widgets.alertSwatch,HUD.widgets.alertHelp}) do w:Show(alertPage) end
+        HUD.widgets.alertSwatch,HUD.widgets.alertHelp}) do HUD.show(w,alertPage) end
     if alertPage then
         if HUD.lastAlertHexScope~=HUD.settingsContext..":"..tostring(HUD.targetProfile) then
             HUD.widgets.alertHex:SetText(ws(settings[profileAlertOption("Color")]))
             HUD.lastAlertHexScope=HUD.settingsContext..":"..tostring(HUD.targetProfile)
         end
-        setBtn(HUD.widgets.alertControlsButton,"Контроль: "..(settings[profileAlertOption("Controls")] and "ВКЛ" or "ВЫКЛ"))
-        setBtn(HUD.widgets.alertDispellableButton,"Счищаемые: "..(settings[profileAlertOption("Dispellable")] and "ВКЛ" or "ВЫКЛ"))
+        HUD.toggleLabel(HUD.widgets.alertControlsButton,"Контроль",settings[profileAlertOption("Controls")])
+        HUD.toggleLabel(HUD.widgets.alertDispellableButton,"Счищаемые",settings[profileAlertOption("Dispellable")])
         setBtn(HUD.widgets.alertColorButton,"Цвет тревоги: "..colorTitle(settings[profileAlertOption("Color")]))
         HUD.widgets.alertSwatch:SetBackgroundColor(color(settings[profileAlertOption("Color")]))
         setTxt(HUD.widgets.alertHelp,"Назначай тревоги в каталоге способностей.\nАвтоматически: контроль (сап, оглушение, страх) и счищаемые магические дебафы.\nЦвет HP и рамки можно задать через HEX, например #090909." )
@@ -7368,10 +7790,9 @@ local function renderSettings()
             "Введите точное название бафа или умения. Время берётся из доступных игровых данных." or
             "Введите: Название=секунды (например: Защита=45). Срабатывает при наблюдении применения.")
     end
-    HUD.widgets.partyArmorButton:Show(general)
     local editClassBuff=general and settings.showClass and settings.partyClassBuffMode
-    HUD.widgets.partyClassBuffInput:Show(editClassBuff)
-    HUD.widgets.partyClassBuffApply:Show(editClassBuff)
+    HUD.show(HUD.widgets.partyClassBuffInput,editClassBuff)
+    HUD.show(HUD.widgets.partyClassBuffApply,editClassBuff)
     if editClassBuff and HUD.displayedPartyClassBuff~=settings.partyClassBuffName then
         HUD.widgets.partyClassBuffInput:SetText(ws(settings.partyClassBuffName))
         HUD.displayedPartyClassBuff=settings.partyClassBuffName
@@ -7379,26 +7800,27 @@ local function renderSettings()
         HUD.displayedPartyClassBuff=nil
     end
     if general then
-        setBtn(HUD.widgets.partyArmorButton,"Броня в рейде: "..(settings.showPartyArmor and "ВКЛ" or "ВЫКЛ"))
-        setBtn(HUD.widgets.posButton,"РАСПОЛОЖЕНИЕ КД: "..(({left="СЛЕВА",right="СПРАВА",bottom="СНИЗУ"})[settings.cooldownPosition]))
-        setBtn(HUD.widgets.autoButton,"ПОКАЗ КД: "..(settings.showCooldowns and "ВКЛ" or "ВЫКЛ"))
+        pos(HUD.widgets.classButton,14,164,editClassBuff and 203 or 546,32)
+        HUD.toggleLabel(HUD.widgets.partyArmorButton,"Броня",settings.showPartyArmor)
+        setBtn(HUD.widgets.posButton,"Откаты по умолчанию: "..(({left="слева",right="справа",bottom="снизу"})[settings.cooldownPosition] or "справа"))
+        HUD.toggleLabel(HUD.widgets.autoButton,"Показывать откаты",settings.showCooldowns)
         setBtn(HUD.widgets.classButton,"Иконка: "..(not settings.showClass and "Скрыта"
             or settings.partyClassBuffMode and "Свой баф" or "Класс"))
-        setBtn(HUD.widgets.groupHpPercent,"ПРОЦЕНТЫ HP ГРУППЫ: "..(settings.showHpPercent and "ВКЛ" or "ВЫКЛ"))
+        HUD.toggleLabel(HUD.widgets.groupHpPercent,"Здоровье в процентах",settings.showHpPercent)
         setBtn(HUD.widgets.hpButton,"HP: "..colorTitle(settings.hpColor))
-        setBtn(HUD.widgets.shieldButton,"ЩИТ: "..colorTitle(settings.shieldColor))
+        setBtn(HUD.widgets.shieldButton,"Цвет щита: "..colorTitle(settings.shieldColor))
         setBtn(HUD.widgets.frameButton,"РАМКА: "..colorTitle(settings.frameColor))
-        HUD.widgets.hpButton:Show(settings.colorMode=="single")
-        HUD.widgets.hpHex:Show(settings.colorMode=="single")
-        HUD.widgets.hpApply:Show(settings.colorMode=="single")
-        HUD.widgets.hpSwatch:Show(settings.colorMode=="single")
-        HUD.widgets.frameButton:Show(settings.colorMode=="single")
-        HUD.widgets.frameHex:Show(settings.colorMode=="single")
-        HUD.widgets.frameApply:Show(settings.colorMode=="single")
-        HUD.widgets.frameSwatch:Show(settings.colorMode=="single")
-        HUD.widgets.hpSwatch:SetBackgroundColor(color(settings.hpColor))
-        HUD.widgets.shieldSwatch:SetBackgroundColor(color(settings.shieldColor))
-        HUD.widgets.frameSwatch:SetBackgroundColor(color(settings.frameColor))
+        HUD.show(HUD.widgets.hpButton,settings.colorMode=="single")
+        HUD.show(HUD.widgets.hpHex,settings.colorMode=="single")
+        HUD.show(HUD.widgets.hpApply,settings.colorMode=="single")
+        HUD.show(HUD.widgets.hpSwatch,settings.colorMode=="single")
+        HUD.show(HUD.widgets.frameButton,settings.colorMode=="single")
+        HUD.show(HUD.widgets.frameHex,settings.colorMode=="single")
+        HUD.show(HUD.widgets.frameApply,settings.colorMode=="single")
+        HUD.show(HUD.widgets.frameSwatch,settings.colorMode=="single")
+        HUD.tint(HUD.widgets.hpSwatch,color(settings.hpColor))
+        HUD.tint(HUD.widgets.shieldSwatch,color(settings.shieldColor))
+        HUD.tint(HUD.widgets.frameSwatch,color(settings.frameColor))
         HUD.widgets.sizeWidthValue:SetText(ws(tostring(settings.frameWidth)))
         HUD.widgets.sizeHeightValue:SetText(ws(tostring(settings.rowHeight)))
         HUD.widgets.sizePartyClassValue:SetText(ws(tostring(settings.partyClassSize)))
@@ -7424,8 +7846,8 @@ local function renderSettings()
             if flashPage then
                 pos(w,78,213+(i-1)*26,230,22)
                 setTxt(w,v and short(v.name,27) or "")
-                HUD.widgets.effectSelectButtons[i]:Show(visible)
-                HUD.widgets.effectSelectionMarks[i]:Show(visible and flashSelected~=nil
+                HUD.show(HUD.widgets.effectSelectButtons[i],visible)
+                HUD.show(HUD.widgets.effectSelectionMarks[i],visible and flashSelected~=nil
                     and flashSelected.name==v.name and flashSelected.kind==v.kind)
                 local scope=HUD.effectScope or "ally"
                 local itemPage=(v and settings[scopedEffectKey("Buffs",scope)][v.name]) and "Buffs" or "Debuffs"
@@ -7433,31 +7855,29 @@ local function renderSettings()
                 local side=v and HUD.configuredEffectSide(v.name,itemPage,scope,audience) or "right"
                 local rule=v and getFlashRule(itemPage,v.name,false,scope) or nil
                 local enabled=rule and rule.enabled or false
-                paintBlueCheck(HUD.widgets.effectAllyUi[i],false,false)
-                paintBlueCheck(HUD.widgets.effectEnemyUi[i],false,false)
                 local positionButton=HUD.widgets.effectSideUi[i]
                 setBtn(positionButton,HUD.effectPositions[side].short)
-                positionButton:Show(visible)
+                HUD.show(positionButton,visible)
                 paintBlueCheck(HUD.widgets.effectFlashUi[i],enabled,visible)
                 paintBlueCheck(HUD.widgets.effectFrameUi[i],rule and rule.frameBlink==true,visible)
                 setBtn(HUD.widgets.flashColorButtons[i],v and "..." or "")
-                HUD.widgets.flashColorButtons[i]:Show(visible)
-                HUD.widgets.flashSwatches[i]:Show(visible)
-                HUD.widgets.flashSwatches[i]:SetBackgroundColor(color(rule and rule.color or "#5DC8C0"))
+                HUD.show(HUD.widgets.flashColorButtons[i],visible)
+                HUD.show(HUD.widgets.flashSwatches[i],visible)
+                HUD.tint(HUD.widgets.flashSwatches[i],color(rule and rule.color or "#5DC8C0"))
                 local tex=v and HUD.catalogTexture({name=v.name,iconName=(settings.encyclopediaEntries[v.name] or {}).iconName})
-                local drawn=tex and pcall(function() HUD.widgets.effectMiniIcons[i]:SetBackgroundTexture(tex) end)
-                HUD.widgets.effectMiniIcons[i]:Show(visible and drawn==true)
+                local drawn=HUD.texture(HUD.widgets.effectMiniIcons[i],tex)
+                HUD.show(HUD.widgets.effectMiniIcons[i],visible and drawn==true)
                 setTxt(HUD.widgets.effectMiniFallbacks[i],v and "?" or "")
-                HUD.widgets.effectMiniFallbacks[i]:Show(visible and drawn~=true)
+                HUD.show(HUD.widgets.effectMiniFallbacks[i],visible and drawn~=true)
             else
                 pos(w,cooldownPage and 78 or 56,213+(i-1)*26,cooldownPage and 279 or 520,22)
                 if cooldownPage and visible then
                     local entry=settings.encyclopediaEntries[v.name] or {}
                     local texture=HUD.catalogTexture({name=v.name,iconName=entry.iconName})
-                    local drawn=texture and pcall(function() HUD.widgets.effectMiniIcons[i]:SetBackgroundTexture(texture) end)
-                    HUD.widgets.effectMiniIcons[i]:Show(drawn==true)
+                    local drawn=HUD.texture(HUD.widgets.effectMiniIcons[i],texture)
+                    HUD.show(HUD.widgets.effectMiniIcons[i],drawn==true)
                     setTxt(HUD.widgets.effectMiniFallbacks[i],"?")
-                    HUD.widgets.effectMiniFallbacks[i]:Show(drawn~=true)
+                    HUD.show(HUD.widgets.effectMiniFallbacks[i],drawn~=true)
                 end
                 if cooldownPage and visible then
                     local key=profileCooldownKey()
@@ -7465,25 +7885,25 @@ local function renderSettings()
                     local priority=clampNum(priorities[v.name],0,100,0)
                     local slider=HUD.widgets.cooldownSliders[i]
                     slider:SetPos(priority)
-                    slider:Show(true)
+                    HUD.show(slider,true)
                     local value=HUD.widgets.cooldownPriorityValues[i]
                     setTxt(value,tostring(priority))
-                    value:Show(true)
+                    HUD.show(value,true)
                     HUD.widgets.cooldownSliderItems[i]={name=v.name,key=key}
                     local side=HUD.widgets.cooldownSideButtons[i]
                     local placement=HUD.cooldownSide(key,v.name)
                     setBtn(side,({left="Слева",right="Справа",bottom="Снизу"})[placement])
-                    side:Show(true)
+                    HUD.show(side,true)
                 end
                 setTxt(w,v and (tostring(offset+i)..". "..short(v.name,29)..v.extra) or "")
             end
-            HUD.widgets.deleteButtons[i]:Show(visible)
+            HUD.show(HUD.widgets.deleteButtons[i],visible)
         end
-        HUD.widgets.prevPage:Show(HUD.listPage>0)
-        HUD.widgets.nextPage:Show(HUD.listPage<maxPage)
+        HUD.show(HUD.widgets.prevPage,HUD.listPage>0)
+        HUD.show(HUD.widgets.nextPage,HUD.listPage<maxPage)
         setTxt(HUD.widgets.count,"Записей: "..tostring(#items))
         if flashPage then
-            setTxt(HUD.widgets.flashHint,"Отметь, что мигает: иконка эффекта или вся строка.")
+            setTxt(HUD.widgets.flashHint,"Для мигания отметь иконку, рамку или обе галочки.")
             setTxt(HUD.widgets.flashSelection,"Цвет эффекта: "..(flashSelected and short(flashSelected.name,38) or "не выбран").." (нажми имя)")
             local selectedScope=HUD.effectScope or "ally"
             local selectedPage=(flashSelected and settings[scopedEffectKey("Buffs",selectedScope)][flashSelected.name]) and "Buffs" or "Debuffs"
@@ -7491,18 +7911,18 @@ local function renderSettings()
             if flashSelected then
                 local audience=HUD.settingsContext=="target" and HUD.audienceForMode(HUD.overviewEditMode) or nil
                 local currentSide=HUD.configuredEffectSide(flashSelected.name,selectedPage,selectedScope,audience)
+                local blink=rule and rule.enabled and (rule.frameBlink and "иконка и рамка" or "иконка")
+                    or rule and rule.frameBlink and "рамка" or "выкл"
                 setTxt(HUD.widgets.effectSummary,
-                    "ПОКАЗ: "..(selectedScope=="ally" and "ПАТИ" or "ОБЗОР")..
-                    "   |   ИКОНКА: "..HUD.effectPositions[currentSide].label..
-                    "\nМИГАНИЕ: "..(rule and rule.enabled and "иконка " or "нет ")..
-                    (rule and rule.frameBlink and "+ рамка" or ""))
+                    (selectedScope=="ally" and "Рейд" or "Цели").."   /   "..HUD.effectPositions[currentSide].label..
+                    "   /   Мигание: "..blink)
             else
                 setTxt(HUD.widgets.effectSummary,
-                    "Пока нет эффектов. Открой КАТАЛОГ и выбери панель показа.")
+                    "Выбери эффекты из списка способностей.")
             end
             -- The full-row blink is now a checkbox next to every effect,
             -- not a separate button requiring a prior selection.
-            HUD.widgets.flashFrameToggle:Show(false)
+            HUD.show(HUD.widgets.flashFrameToggle,false)
             local selectedColor=rule and rule.color or (flashSelected and flashSelected.kind=="debuff" and "#FF3860" or "#FFD43B")
             if HUD.flashHexDisplayedPage~=HUD.page or HUD.flashHexDisplayedName~=(flashSelected and flashSelected.name) or HUD.flashHexDisplayedKind~=(flashSelected and flashSelected.kind) then
                 HUD.widgets.flashHex:SetText(ws(selectedColor))
@@ -7510,10 +7930,10 @@ local function renderSettings()
                 HUD.flashHexDisplayedKind=flashSelected and flashSelected.kind or nil
                 HUD.flashHexDisplayedPage=HUD.page
             end
-            HUD.widgets.flashSwatch:SetBackgroundColor(color(selectedColor))
+            HUD.tint(HUD.widgets.flashSwatch,color(selectedColor))
             setTxt(HUD.widgets.flashSpeed,"Фаза мигания: "..string.format("%.1f",settings[flashPeriodKey(HUD.effectScope)]):gsub("%.",",").." с")
-            HUD.widgets.flashApply:Show(flashSelected~=nil)
-            HUD.widgets.flashHex:Show(flashSelected~=nil)
+            HUD.show(HUD.widgets.flashApply,flashSelected~=nil)
+            HUD.show(HUD.widgets.flashHex,flashSelected~=nil)
         end
     end
 end
@@ -7765,26 +8185,18 @@ local function applyFlashHex()
     saveCfg();renderSettings();drawRoster();renderEnemyRoster()
 end
 local refreshDragPermission
--- v1.9.15: compact blue square checkbox. Descriptive titles live in the
--- column headers, rather than being clipped inside narrow toggle buttons.
+-- A check is one native button. The label forwards clicks to the same action.
 local function blueCheck(parent,name,caption,x,y,w)
-    local bg=panel(parent,name.."Bg",x,y,w,23,{r=.20,g=.30,b=.38,a=1})
-    local inner=panel(bg,name.."Inner",2,2,w-4,19,{r=.035,g=.07,b=.10,a=1})
-    local tick=label(bg,name.."Tick","V",math.floor((w-15)/2),0,16,22)
-    local text=label(bg,name.."Caption","",w-2,1,1,20)
-    local click=make(bg,"TM_RowBtn",name,0,0,w,23)
-    return {back=bg,inner=inner,tick=tick,caption=text,click=click}
+    return {click=make(parent,"TM_Chk",name,x,y,w,23)}
+end
+function HUD.checkLabel(check,parent,x,y,width,h)
+    check.hit=make(parent,"TM_RowBtn","hud_CheckHit_"..check.click:GetName(),x,y,width,h)
+    return check.hit
 end
 paintBlueCheck=function(widget,enabled,visible)
-    widget.back:Show(visible)
-    widget.click:Show(visible)
-    widget.caption:Show(false)
-    widget.inner:Show(visible)
-    widget.tick:Show(visible and enabled)
-    if visible then
-        widget.back:SetBackgroundColor(enabled and {r=.48,g=.72,b=.65,a=1} or {r=.27,g=.38,b=.38,a=1})
-        widget.inner:SetBackgroundColor(enabled and {r=.12,g=.28,b=.25,a=1} or {r=.07,g=.12,b=.12,a=1})
-    end
+    HUD.show(widget.click,visible)
+    if widget.hit then HUD.show(widget.hit,visible) end
+    if visible then HUD.variant(widget.click,enabled) end
 end
 
 -- Dragging changes only the PartyHUD display order, never the raid composition.
@@ -7835,36 +8247,6 @@ local function onRaidMemberDropped(row,placement)
     restore()
 end
 
-local function paintModernGear(parent,prefix)
-    -- Symmetric gear with a dark center and bright outer teeth; native panels.
-    local edge={r=.38,g=.53,b=.53,a=1}
-    local main={r=.70,g=.84,b=.80,a=1}
-    local hole={r=.035,g=.11,b=.17,a=1}
-    local parts={
-        {10,1,4,4,edge},{10,16,4,4,edge},{2,8,4,4,edge},{18,8,4,4,edge},
-        {5,3,4,4,edge},{15,3,4,4,edge},{5,14,4,4,edge},{15,14,4,4,edge},
-        {6,5,12,11,main},{8,4,8,13,main},{8,7,8,7,edge},{10,8,4,5,hole}
-    }
-    for i,part in ipairs(parts) do
-        local w=panel(parent,prefix..i,part[1],part[2],part[3],part[4],part[5])
-        w:SetTransparentInput(true)
-    end
-end
-local function paintModernLock(parent,prefix)
-    -- Rounded-looking shackle and compact lock body with contrast.
-    local metal={r=.44,g=.57,b=.56,a=1}
-    local pale={r=.75,g=.87,b=.82,a=1}
-    local dark={r=.05,g=.14,b=.23,a=1}
-    local pieces={{7,3,12,2,metal},{6,4,3,8,metal},{16,4,3,8,metal},
-        {5,11,16,8,metal},{6,10,14,10,metal},{7,12,12,6,pale},{11,13,4,3,dark},{12,15,2,3,dark}}
-    local result={}
-    for i,part in ipairs(pieces) do
-        local w=panel(parent,prefix..i,part[1],part[2],part[3],part[4],part[5])
-        w:SetTransparentInput(true)
-        result[i]=w
-    end
-    return result
-end
 local function createUI()
     HUD.flashTimer=make(mainForm,"Timer","hud_FlashTimer",-9000,-9000,1,1)
     if HUD.flashTimer then HUD.flashTimer:Show(false) end
@@ -7872,17 +8254,7 @@ local function createUI()
     setBtn(HUD.launch,"HA")
     -- LibDnD registers in drag-only mode, leaving simple clicks to the button.
     DnD.Init(HUD.launch,HUD.launch,true,true)
-    -- Always accessible without opening Settings: a single lock controls
-    -- group, overview and attacker panel dragging; launch button stays movable.
-    HUD.dragLock=button(mainForm,"hud_ToggleDragLock","ЗАМОК",125,162,67,27)
-    HUD.dragLockBow=panel(HUD.dragLock,"hud_LockBow",5,3,12,9,{r=.36,g=.80,b=.98,a=1})
-    HUD.dragLockBody=panel(HUD.dragLock,"hud_LockBody",3,10,16,12,{r=.24,g=.60,b=.88,a=1})
-    HUD.dragLockHole=panel(HUD.dragLock,"hud_LockHole",10,14,3,5,{r=.04,g=.12,b=.22,a=1})
-    for _,v in ipairs({HUD.dragLockBow,HUD.dragLockBody,HUD.dragLockHole}) do v:SetTransparentInput(true) end
-    -- Legacy floating buttons are kept hidden; compact controls now live
-    -- directly above the group/overview panels.
     HUD.launch:Show(true)
-    HUD.dragLock:Show(false)
     local outerW=effectiveFrameWidth()+4
     -- Transparent host. No opaque WndBg, heading or enormous backdrop around the bars.
     HUD.groupFrame=panel(mainForm,"hud_GroupWindow",21,205,outerW,
@@ -7919,11 +8291,9 @@ local function createUI()
     HUD.raidButton1=button(HUD.groupDrag,"hud_RaidShow1","1",6,1,30,21)
     HUD.raidButton2=button(HUD.groupDrag,"hud_RaidShow2","2",40,1,30,21)
     -- Keep toolbar buttons beside the drag handle so clicks remain independent.
-    HUD.groupMiniSettings=button(HUD.groupDrag,"hud_GroupMiniSettings","",outerW-60,1,27,21)
-    HUD.groupMiniLock=button(HUD.groupDrag,"hud_GroupMiniLock","",outerW-30,1,27,21)
-    paintModernGear(HUD.groupMiniSettings,"hud_GroupGear")
-    HUD.groupLockPieces=paintModernLock(HUD.groupMiniLock,"hud_GroupLock")
-    HUD.groupCollapse=button(HUD.groupDrag,"hud_CollapseGroup","v",outerW-91,1,27,21)
+    HUD.groupMiniSettings=make(HUD.groupDrag,"HoshiGear","hud_GroupMiniSettings",outerW-60,1,27,21)
+    HUD.groupMiniLock=make(HUD.groupDrag,"HoshiLock","hud_GroupMiniLock",outerW-30,1,27,21)
+    HUD.groupCollapse=make(HUD.groupDrag,"HoshiFold","hud_CollapseGroup",outerW-91,1,27,21)
     HUD.groupGripSurfaces={HUD.groupGrip,HUD.raidButton1,HUD.raidButton2,HUD.groupCollapse,HUD.groupMiniSettings,HUD.groupMiniLock}
     for _,surface in ipairs(HUD.groupGripSurfaces) do
         DnD.Init(HUD.groupFrame,surface,true,false)
@@ -7941,12 +8311,10 @@ local function createUI()
     HUD.overviewGrip=HUD.enemyRosterHeader
     HUD.enemyRosterTitle=label(HUD.overviewGrip,"hud_OverviewTitle","",7,3,121,21)
     HUD.enemyRosterTitle:SetTransparentInput(true)
-    HUD.overviewModeButton=button(HUD.enemyRosterHeader,"hud_InspectModeOpen","...",190,1,38,24)
-    HUD.overviewLock=button(HUD.enemyRosterHeader,"hud_OverviewLock","",208,1,25,24)
-    HUD.overviewLockPieces=paintModernLock(HUD.overviewLock,"hud_OverviewLockPart")
-    HUD.overviewSettings=button(HUD.enemyRosterHeader,"hud_OverviewGear","",230,1,25,24)
-    HUD.overviewCollapse=button(HUD.enemyRosterHeader,"hud_CollapseOverview","v",258,1,25,24)
-    paintModernGear(HUD.overviewSettings,"hud_OverviewGearPart")
+    HUD.overviewModeButton=make(HUD.enemyRosterHeader,"HoshiMenu","hud_InspectModeOpen",190,1,38,24)
+    HUD.overviewLock=make(HUD.enemyRosterHeader,"HoshiLock","hud_OverviewLock",208,1,25,24)
+    HUD.overviewSettings=make(HUD.enemyRosterHeader,"HoshiGear","hud_OverviewGear",230,1,25,24)
+    HUD.overviewCollapse=make(HUD.enemyRosterHeader,"HoshiFold","hud_CollapseOverview",258,1,25,24)
     HUD.enemyRosterEmpty=label(HUD.enemyRosterFrame,"hud_NoOverviewUnits","",8,34,294,23)
     HUD.enemyRosterRows={}
     for i=1,16 do
@@ -7982,42 +8350,7 @@ local function createUI()
         if row.invulnerabilityGlass then cosmeticShow(row.invulnerabilityGlass,false) end
         row.name=make(row.bg,"TM_OverviewName","hud_OverviewName"..i,35,0,187,27)
         row.hpText=make(row.bg,"TM_TxtR","hud_OverviewHpPct"..i,224,0,62,26)
-        row.effects={}
-        for k=1,6 do
-            local slot={}
-            slot.icon=make(row.bg,"TM_Icon","hud_OverviewBuff"..i.."_"..k,198,9,22,22)
-            slot.icon:SetBackgroundColor({r=1,g=1,b=1,a=1})
-            slot.flash=panel(row.bg,"hud_OverviewBuffFlash"..i.."_"..k,198,9,22,22,COLORS.hidden)
-            slot.flash:SetPriority(2)
-            slot.flash:SetTransparentInput(true)
-            slot.timer=make(row.bg,"TM_DRTime","hud_OverviewBuffTime"..i.."_"..k,198,25,22,14)
-            slot.stack=make(row.bg,"TM_DRText","hud_OverviewBuffStack"..i.."_"..k,198,9,22,12)
-            slot.icon:Show(false)
-            slot.flash:Show(false)
-            slot.timer:Show(false)
-            slot.stack:Show(false)
-            slot.expiresAtMs=nil
-            row.effects[k]=slot
-        end
-        row.cds={}
-        for k=1,4 do
-            local ico=make(row.bg,"TM_Icon","hud_OverviewCDIcon"..i.."_"..k,0,0,20,20)
-            local txt=make(row.bg,"TM_TxtC","hud_OverviewCDTime"..i.."_"..k,0,0,20,20)
-            ico:SetTransparentInput(true);txt:SetTransparentInput(true)
-            ico:Show(false);txt:Show(false)
-            row.cds[k]={icon=ico,txt=txt}
-        end
-        row.diminishing={}
-        for k,kind in ipairs(DR_TYPES) do
-            -- Siblings of the overview window, positioned by layoutMiniBars.
-            local template="APHDR"..kind
-            local ico=make(mainForm,template,"hud_OverviewDR"..kind..i,0,0,14,14)
-            local txt=make(mainForm,"TM_DRText","hud_OverviewDRValue"..kind..i,0,0,16,10)
-            local time=make(mainForm,"TM_DRTime","hud_OverviewDRTime"..kind..i,0,0,16,10)
-            ico:SetTransparentInput(true);txt:SetTransparentInput(true);time:SetTransparentInput(true)
-            ico:Show(false);txt:Show(false);time:Show(false)
-            row.diminishing[k]={icon=ico,txt=txt,time=time,expiresAtMs=nil,lastTimeText="",drActive=false}
-        end
+        row.effects,row.cds,row.diminishing={},{},{}
         row.click=make(row.bg,"TM_RowBtn","hud_SelectEnemy"..i,0,0,305,34)
         row.click:Show(false)
         -- Thin highlight on the currently selected unit. No target changes
@@ -8028,6 +8361,7 @@ local function createUI()
                 {r=1,g=.84,b=.22,a=.95})
             w:SetTransparentInput(true)
             w:Show(false)
+            w:SetPriority(4)
             row.targetOutline[edge]=w
         end
         -- Icy 2 px outline occupies only the HP area; target selection keeps
@@ -8055,7 +8389,7 @@ local function createUI()
     end
     HUD.targetBuffFilter=button(HUD.targetModeMenu,"hud_TargetShowBuffs","",4,137,100,31)
     HUD.targetDebuffFilter=button(HUD.targetModeMenu,"hud_TargetShowDebuffs","",108,137,100,31)
-    HUD.targetModeMenu:Show(false)
+    HUD.show(HUD.targetModeMenu,false)
     renderEnemyRoster()
     layoutMiniBars()
 
@@ -8074,12 +8408,12 @@ local function createSettingsUI()
     -- never share a drag surface, including on clients without SetPickChildrenOnly.
     local toolbar=panel(HUD.settingsFrame,"hud_SettingsToolbar",0,0,838,40,theme.window)
     HUD.settingsHeader=panel(toolbar,"hud_SettingsWindowHeader",6,5,463,30,theme.sidebar)
-    label(HUD.settingsHeader,"hud_SettingsWindowTitle","Hoshi HUD  /  НАСТРОЙКИ",12,4,425,23)
+    label(HUD.settingsHeader,"hud_SettingsWindowTitle","Hoshi HUD   /   Настройки",12,4,425,23):SetTransparentInput(true)
     DnD.Init(HUD.settingsFrame,HUD.settingsHeader,true,true)
-    HUD.previewButton=button(toolbar,"hud_ViewPreview","ПРОСМОТР",482,5,128,30)
-    HUD.partyButton=button(toolbar,"hud_ViewParty","ИГРА",616,5,128,30)
+    HUD.previewButton=button(toolbar,"hud_ViewPreview","Просмотр",482,5,128,30)
+    HUD.partyButton=button(toolbar,"hud_ViewParty","Игра",616,5,128,30)
     HUD.settingsToolbar=toolbar
-    HUD.settingsClose=button(toolbar,"hud_CloseSettings","X",782,5,44,30)
+    HUD.settingsClose=make(toolbar,"HoshiClose","hud_CloseSettings",782,5,44,30)
     local divider=panel(toolbar,"hud_SettingsDivider",7,39,823,1,theme.line)
     HUD.settingsDivider=divider
     divider:SetTransparentInput(true)
@@ -8122,16 +8456,8 @@ local function createSettingsUI()
     HUD.widgets.cooldownPriorityValues={}
     HUD.widgets.cooldownSideButtons={}
     HUD.widgets.cooldownSliderItems={}
-    HUD.widgets.flashToggleButtons={}
-    HUD.widgets.flashToggleLabels={}
     HUD.widgets.flashColorButtons={}
     HUD.widgets.flashSwatches={}
-    HUD.widgets.flashBacks={}
-    HUD.widgets.frameFlashBacks={}
-    HUD.widgets.frameFlashChecks={}
-    HUD.widgets.frameFlashLabels={}
-    HUD.widgets.effectAllyUi={}
-    HUD.widgets.effectEnemyUi={}
     HUD.widgets.effectSideUi={}
     HUD.widgets.effectFlashUi={}
     HUD.widgets.effectFrameUi={}
@@ -8142,8 +8468,8 @@ local function createSettingsUI()
     HUD.widgets.effectColumnHeaders={}
     -- Headers above each compact toggle; shown only on the EFFECTS page.
     for i,def in ipairs({
-        {"ПАТИ",198,56}, {"ОБЗОР",258,60}, {"УГОЛ",322,60},
-        {"ИКОНКА",382,60}, {"РАМКА",444,62}, {"ЦВЕТ",509,70}
+        {"Эффект",78,210}, {"Угол",331,50},
+        {"Иконка",379,64}, {"Рамка",449,60}, {"Цвет",521,58}
     }) do
         HUD.widgets.effectColumnHeaders[i]=label(HUD.settingsBody,
             "hud_EffectHeading"..i,def[1],def[2],181,def[3],23)
@@ -8161,21 +8487,13 @@ local function createSettingsUI()
             "hud_EffectSelect"..i,77,y,232,23)
         HUD.widgets.effectSelectionMarks[i]=panel(HUD.settingsBody,
             "hud_EffectChosen"..i,78,y+22,230,2,{r=.08,g=.66,b=.95,a=1})
-        HUD.widgets.effectAllyUi[i]=blueCheck(HUD.settingsBody,"hud_EffectAlly"..i,"",214,y,25)
-        HUD.widgets.effectEnemyUi[i]=blueCheck(HUD.settingsBody,"hud_EffectEnemy"..i,"",273,y,25)
         HUD.widgets.effectSideUi[i]=button(HUD.settingsBody,"hud_EffectSide"..i,"",315,y,70,23)
         HUD.widgets.effectFlashUi[i]=blueCheck(HUD.settingsBody,"hud_FlashToggle"..i,"",395,y,25)
         HUD.widgets.effectFrameUi[i]=blueCheck(HUD.settingsBody,"hud_FlashFrame"..i,"",463,y,25)
-        HUD.widgets.flashBacks[i]=HUD.widgets.effectFlashUi[i].back
-        HUD.widgets.flashToggleButtons[i]=HUD.widgets.effectFlashUi[i].click
-        HUD.widgets.flashToggleLabels[i]=HUD.widgets.effectFlashUi[i].caption
-        HUD.widgets.frameFlashBacks[i]=HUD.widgets.effectFrameUi[i].back
-        HUD.widgets.frameFlashChecks[i]=HUD.widgets.effectFrameUi[i].click
-        HUD.widgets.frameFlashLabels[i]=HUD.widgets.effectFrameUi[i].caption
         HUD.widgets.flashColorButtons[i]=button(HUD.settingsBody,"hud_FlashColor"..i,"...",512,y,40,23)
         HUD.widgets.flashSwatches[i]=panel(HUD.settingsBody,"hud_FlashSwatch"..i,561,y+2,19,18,COLORS.warn)
     end
-    HUD.widgets.cooldownPriorityTitle=label(HUD.settingsBody,"hud_PriorityTitle","Приоритет 0–100",439,181,144,23)
+    HUD.widgets.cooldownPriorityTitle=label(HUD.settingsBody,"hud_PriorityTitle","Приоритет 0–100",420,181,163,23)
     HUD.widgets.count=label(HUD.settingsBody,"hud_Count","",94,451,410,23)
     HUD.widgets.prevPage=button(HUD.settingsBody,"hud_PrevPage","<",17,449,57,26)
     HUD.widgets.nextPage=button(HUD.settingsBody,"hud_NextPage",">",526,449,57,26)
@@ -8217,73 +8535,82 @@ local function createSettingsUI()
     HUD.widgets.alertHelp=label(HUD.settingsBody,"hud_AlertHelp","",19,582,565,96)
     HUD.raidSettingsScroll=make(HUD.settingsBody,"Scr","hud_RaidSettingsScroll",5,110,590,684)
     local raidContent=panel(HUD.settingsBody,"hud_RaidSettingsContent",0,0,574,795,theme.surface)
+    HUD.raidContent=raidContent
     HUD.raidSettingsScroll:PushBack(raidContent)
-    HUD.raidSettingsToggle=button(raidContent,"hud_RaidSettingsToggle","+ Размеры панели и иконок",17,419,551,32)
-    HUD.raidSizePanel=panel(raidContent,"hud_RaidSizes",0,456,574,321,theme.surface)
+    local function section(parent,name,title,y,indent)
+        local text=label(parent,"hud_"..name.."Title",title,14,y,indent-16,24)
+        local rule=panel(parent,"hud_"..name.."Line",indent,y+12,560-indent,1,{r=.19,g=.34,b=.39,a=1})
+        rule:SetTransparentInput(true)
+        return text,rule
+    end
+    section(raidContent,"RaidComposition","Состав рейда",11,141)
+    section(raidContent,"RaidLooks","Вид рамки",125,123)
+    section(raidContent,"RaidCooldownStyle","Откаты и эффекты",295,178)
+    HUD.raidSettingsToggle=button(raidContent,"hud_RaidSettingsToggle","",14,426,546,34)
+    HUD.raidSizePanel=panel(raidContent,"hud_RaidSizes",0,472,574,321,theme.surface)
     HUD.raidSettingsExpanded=false
     local function settingButton(key,name,x,y,w)
         HUD.widgets[key]=button(raidContent,name,"",x,y,w or 246,32)
     end
-    settingButton("posButton","hud_Position",17,89,268)
-    settingButton("autoButton","hud_Auto",301,89,267)
-    settingButton("classButton","hud_ShowClass",17,130,207)
-    HUD.widgets.partyClassBuffInput=make(raidContent,"EdtShare","hud_PartyClassBuffInput",233,131,226,29)
-    HUD.widgets.partyClassBuffApply=button(raidContent,"hud_PartyClassBuffApply","Сохранить баф",467,130,101,32)
+    settingButton("posButton","hud_Position",14,334,267)
+    settingButton("autoButton","hud_Auto",293,334,267)
+    settingButton("classButton","hud_ShowClass",14,164,203)
+    HUD.widgets.partyClassBuffInput=make(raidContent,"EdtShare","hud_PartyClassBuffInput",226,165,204,30)
+    HUD.widgets.partyClassBuffApply=button(raidContent,"hud_PartyClassBuffApply","Сохранить баф",438,164,122,32)
     local function colorControl(key,y,labelName)
-        settingButton(key.."Button","hud_"..labelName.."Next",17,y,260)
+        settingButton(key.."Button","hud_"..labelName.."Next",14,y,267)
         HUD.widgets[key.."Hex"]=make(raidContent,"EdtShare",
-            "hud_"..labelName.."Hex",311,y,133,29)
+            "hud_"..labelName.."Hex",293,y,132,32)
         HUD.widgets[key.."Hex"]:SetText(ws(settings[key=="hp" and "hpColor" or key=="shield" and "shieldColor" or "frameColor"]))
-        HUD.widgets[key.."Apply"]=button(raidContent,"hud_"..labelName.."Apply","HEX OK",454,y,90,29)
+        HUD.widgets[key.."Apply"]=button(raidContent,"hud_"..labelName.."Apply","Применить",433,y,96,32)
         HUD.widgets[key.."Swatch"]=panel(raidContent,
-            "hud_"..labelName.."Swatch",550,y+5,19,19,COLORS.hidden)
+            "hud_"..labelName.."Swatch",538,y+5,22,22,COLORS.hidden)
     end
     colorControl("hp",178,"Hp")
-    colorControl("shield",223,"Shield")
+    colorControl("shield",246,"Shield")
     colorControl("frame",268,"Frame")
     -- Full live size controls. Buttons preserve all 6 rows and do not reset DnD.
     local function sizeControl(key,text,y,code)
-        HUD.widgets[key.."Label"]=label(HUD.raidSizePanel,"hud_"..code.."Label",text,19,y+3,207,24)
-        HUD.widgets[key.."Dec"]=button(HUD.raidSizePanel,"hud_"..code.."Dec","-",234,y,48,27)
-        HUD.widgets[key.."Value"]=make(HUD.raidSizePanel,"EdtShare","hud_"..code.."Value",294,y,81,27)
+        HUD.widgets[key.."Label"]=label(HUD.raidSizePanel,"hud_"..code.."Label",text,14,y+3,267,24)
+        HUD.widgets[key.."Dec"]=button(HUD.raidSizePanel,"hud_"..code.."Dec","-",293,y,43,28)
+        HUD.widgets[key.."Value"]=make(HUD.raidSizePanel,"EdtShare","hud_"..code.."Value",344,y,82,28)
         HUD.widgets[key.."Value"]:SetText(ws("0"))
-        HUD.widgets[key.."Inc"]=button(HUD.raidSizePanel,"hud_"..code.."Inc","+",383,y,43,27)
-        HUD.widgets[key.."Apply"]=button(HUD.raidSizePanel,"hud_"..code.."Apply","OK",434,y,55,27)
+        HUD.widgets[key.."Inc"]=button(HUD.raidSizePanel,"hud_"..code.."Inc","+",434,y,43,28)
+        HUD.widgets[key.."Apply"]=button(HUD.raidSizePanel,"hud_"..code.."Apply","OK",485,y,75,28)
     end
     sizeControl("sizeWidth","Ширина рамки",0,"Width")
     sizeControl("sizeHeight","Высота строки",35,"Height")
-    sizeControl("sizeIcon","Размер иконок КД",70,"Icon")
+    sizeControl("sizeIcon","Размер иконок откатов",70,"Icon")
     sizeControl("sizeBuff","Размер иконок бафов",105,"Buff")
     sizeControl("sizeBuffCount","Лимит видимых бафов",140,"BuffCount")
-    sizeControl("sizeGap","Расстояние между союзниками",175,"Gap")
+    sizeControl("sizeGap","Отступ между строками",175,"Gap")
     sizeControl("sizePartyClass","Размер иконки класса",210,"PartyClass")
     sizeControl("sizePartyArmor","Размер иконки брони",245,"PartyArmor")
     sizeControl("sizePartyShield","Толщина полосы щита (px)",280,"PartyShield")
     HUD.widgets.previewTip=label(HUD.settingsBody,"hud_PreviewTip","",19,702,496,23)
     HUD.widgets.previewTip:Show(false)
-    HUD.widgets.groupHpPercent=button(raidContent,"hud_GroupHpPercent","",17,357,551,28)
+    HUD.widgets.groupHpPercent=button(raidContent,"hud_GroupHpPercent","",293,205,267,32)
     -- Party icon gaps: independent of the enemy/overview panel. 0 px = flush.
     local function partyGapControl(key,code,x)
-        HUD.widgets[key.."Label"]=label(raidContent,"hud_"..code.."Label","",x,391,188,25)
-        HUD.widgets[key.."Dec"]=button(raidContent,"hud_"..code.."Dec","-",x+192,388,31,29)
-        HUD.widgets[key.."Inc"]=button(raidContent,"hud_"..code.."Inc","+",x+233,388,31,29)
+        HUD.widgets[key.."Label"]=label(raidContent,"hud_"..code.."Label","",x,380,188,25)
+        HUD.widgets[key.."Dec"]=button(raidContent,"hud_"..code.."Dec","-",x+192,377,33,29)
+        HUD.widgets[key.."Inc"]=button(raidContent,"hud_"..code.."Inc","+",x+234,377,33,29)
     end
-    partyGapControl("partyBuffGap","PartyBuffGap",17)
-    partyGapControl("partyCdGap","PartyCdGap",305)
+    partyGapControl("partyBuffGap","PartyBuffGap",14)
+    partyGapControl("partyCdGap","PartyCdGap",293)
     HUD.widgets.raidControls={
-        button(raidContent,"hud_RaidEnable","",416,44,167,26),
-        button(raidContent,"hud_RaidTabGroup1","",17,48,272,30),
-        button(raidContent,"hud_RaidTabGroup2","",304,48,264,30)
+        button(raidContent,"hud_RaidTabGroup1","",14,80,267,32),
+        button(raidContent,"hud_RaidTabGroup2","",293,80,267,32)
     }
-    HUD.widgets.nativeRaidCheck=blueCheck(raidContent,"hud_NativeRaid","",17,12,23)
-    HUD.widgets.nativeRaidLabel=label(raidContent,"hud_NativeRaidLabel","Показывать стандартный интерфейс рейда и группы",48,12,520,23)
+    HUD.widgets.nativeRaidCheck=blueCheck(raidContent,"hud_NativeRaid","",14,44,23)
+    HUD.widgets.nativeRaidLabel=label(raidContent,"hud_NativeRaidLabel","Показывать стандартный интерфейс рейда и группы",47,44,513,23)
+    HUD.checkLabel(HUD.widgets.nativeRaidCheck,raidContent,37,43,523,25)
     HUD.acceptPanel=panel(HUD.settingsBody,"hud_AcceptPanel",17,44,566,720,theme.surface)
     local function acceptCheck(parent,key,caption,x,y,width)
         local name="hud_Accept"..key
         local check=blueCheck(parent,name,caption,x,y,23)
-        check.inner:SetBackgroundColor(theme.window)
         if caption~="" then label(parent,name.."Text",caption,x+34,y, width-34,25) end
-        make(parent,"TM_RowBtn",name.."Row",x,y,width,25)
+        make(parent,"TM_RowBtn",name.."Row",x+23,y,width-23,25)
         return check
     end
     local accept=HUD.acceptPanel
@@ -8397,7 +8724,7 @@ local function createSettingsUI()
             width=width or 414
             w.checks[key]=blueCheck(sp,"hud_SB"..key,text,x,y,23)
             label(sp,"hud_SBText"..key,text,x+33,y,width-33,25)
-            make(sp,"TM_RowBtn","hud_SB"..key.."Row",x,y,width,25)
+            make(sp,"TM_RowBtn","hud_SB"..key.."Row",x+23,y,width-23,25)
         end
         w.checks={}
         local captions={}
@@ -8510,6 +8837,7 @@ local function createSettingsUI()
                 check=blueCheck(w.quickPanel,"hud_StatScreen"..i,"",8,y,23),
                 label=label(w.quickPanel,"hud_StatScreenLabel"..i,"",42,y,500,23)
             }
+            HUD.checkLabel(w.quickRows[i].check,w.quickPanel,31,y,512,24)
         end
         w.quickWidth=label(w.quickPanel,"hud_StatWidth","",8,5,128,27)
         button(w.quickPanel,"hud_StatNarrow","-",139,3,32,28)
@@ -8543,6 +8871,7 @@ local function createSettingsUI()
         local y=43+(i-1)*32
         HUD.petChecks[entry[1]]=blueCheck(HUD.petPanel,"hud_PetClass_"..entry[1],"",12,y,23)
         label(HUD.petPanel,"hud_PetClassLabel"..i,entry[2],45,y,495,24)
+        HUD.checkLabel(HUD.petChecks[entry[1]],HUD.petPanel,35,y,510,25)
     end
     HUD.createNotices(theme)
     HUD.soundPanel=panel(HUD.settingsBody,"hud_SoundPanel",17,90,566,610,theme.surface)
@@ -8619,7 +8948,24 @@ local function createSettingsUI()
         local y=55+(i-1)*35
         field.check=blueCheck(itemPanel,"hud_ItemOverlay_"..field.key,"",12,y,23)
         field.label=label(itemPanel,"hud_ItemOverlayLabel"..i,field.text,44,y,507,25)
+        HUD.checkLabel(field.check,itemPanel,35,y,516,25)
     end
+    local legend=panel(HUD.settingsBody,"hud_ItemLegend",17,377,566,251,theme.surface)
+    HUD.itemLegend=legend
+    section(legend,"ItemSet","Драконий Облик",10,176)
+    for i,entry in ipairs({
+        {"1 предмет",color("#FF4545")},{"2–5 предметов",color("#FFFF35")},{"6 и больше",color("#55FF55")}
+    }) do
+        local x=16+(i-1)*181
+        panel(legend,"hud_ItemLegendColor"..i,x,53,14,14,entry[2]):SetTransparentInput(true)
+        label(legend,"hud_ItemLegendCount"..i,entry[1],x+22,48,143,24)
+    end
+    section(legend,"ItemTime","Срок действия",91,163)
+    panel(legend,"hud_ItemLegendTimer",16,132,14,14,color("#FF5555")):SetTransparentInput(true)
+    label(legend,"hud_ItemLegendHelp","Красный таймер означает, что осталось меньше суток.",38,127,514,24)
+    section(legend,"ItemAuction","Аукцион",170,108)
+    label(legend,"hud_ItemLegendLot","Под лотом видны процент улучшения и название набора,",14,197,537,23)
+    label(legend,"hud_ItemLegendLimit","если игра передала эти данные.",14,220,537,23)
     HUD.minimapSettings=panel(HUD.settingsBody,"hud_MinimapSettings",17,92,566,180,theme.surface)
     HUD.widgets.minimapToggle=button(HUD.minimapSettings,"hud_MinimapAlliesToggle","",12,10,542,32)
     label(HUD.minimapSettings,"hud_MinimapAlliesHelp","Иконки классов и имена участников группы и рейда.",12,54,542,26)
@@ -8711,35 +9057,40 @@ local function createSettingsUI()
     end
     HUD.widgets.overviewControls={}
     local function addOverview(w) table.insert(HUD.widgets.overviewControls,w);return w end
-    HUD.widgets.overviewShow=blueCheck(HUD.settingsBody,"hud_OverviewShow","",18,148,24)
-    addOverview(HUD.widgets.overviewShow.back)
-    HUD.widgets.overviewClass=addOverview(button(HUD.settingsBody,"hud_OverviewClass","",17,230,207,32))
-    HUD.widgets.overviewClassBuffInput=make(HUD.settingsBody,"EdtShare","hud_OverviewClassBuffInput",233,231,241,29)
-    HUD.widgets.overviewClassBuffApply=button(HUD.settingsBody,"hud_OverviewClassBuffApply","Сохранить баф",482,230,101,32)
-    HUD.widgets.overviewClick=addOverview(button(HUD.settingsBody,"hud_OverviewClick","",17,187,566,34))
+    local function overviewGroup(key,title,y,width)
+        local heading,line=section(HUD.settingsBody,key,title,y,width)
+        addOverview(heading)
+        addOverview(line)
+    end
+    overviewGroup("TargetInteraction","Выбор и отображение",113,204)
+    overviewGroup("TargetDimensions","Размеры панели",229,167)
+    overviewGroup("TargetSpacing","Эффекты и откаты",740,184)
+    HUD.widgets.overviewClass=addOverview(button(HUD.settingsBody,"hud_OverviewClass","",17,187,207,32))
+    HUD.widgets.overviewClassBuffInput=make(HUD.settingsBody,"EdtShare","hud_OverviewClassBuffInput",233,188,218,30)
+    HUD.widgets.overviewClassBuffApply=button(HUD.settingsBody,"hud_OverviewClassBuffApply","Сохранить баф",460,187,123,32)
+    HUD.widgets.overviewClick=addOverview(button(HUD.settingsBody,"hud_OverviewClick","",17,144,566,34))
     HUD.widgets.overviewPercent=addOverview(button(HUD.settingsBody,"hud_OverviewPercent","",17,449,276,32))
     HUD.widgets.overviewPetsCheck=blueCheck(HUD.settingsBody,"hud_OverviewPets","",311,454,25)
-    for _,w in ipairs({HUD.widgets.overviewPetsCheck.back,HUD.widgets.overviewPetsCheck.inner,
-        HUD.widgets.overviewPetsCheck.tick,HUD.widgets.overviewPetsCheck.caption,
-        HUD.widgets.overviewPetsCheck.click}) do addOverview(w) end
+    addOverview(HUD.widgets.overviewPetsCheck.click)
     HUD.widgets.overviewPetsLabel=addOverview(label(HUD.settingsBody,
         "hud_OverviewPetsLabel","Показывать питомцев",344,455,231,22))
+    addOverview(HUD.checkLabel(HUD.widgets.overviewPetsCheck,HUD.settingsBody,336,453,239,25))
     local function overviewSize(code,caption,y)
         HUD.widgets["overview"..code.."Label"]=addOverview(label(HUD.settingsBody,
-            "hud_Overview"..code.."Label",caption,19,y+4,210,24))
-        addOverview(button(HUD.settingsBody,"hud_Overview"..code.."Dec","-",235,y,47,28))
+            "hud_Overview"..code.."Label",caption,17,y+4,275,24))
+        addOverview(button(HUD.settingsBody,"hud_Overview"..code.."Dec","-",307,y,45,28))
         HUD.widgets["overview"..code.."Value"]=addOverview(make(HUD.settingsBody,
-            "EdtShare","hud_Overview"..code.."Value",294,y,86,28))
-        addOverview(button(HUD.settingsBody,"hud_Overview"..code.."Inc","+",389,y,46,28))
-        addOverview(button(HUD.settingsBody,"hud_Overview"..code.."Apply","OK",446,y,61,28))
+            "EdtShare","hud_Overview"..code.."Value",360,y,90,28))
+        addOverview(button(HUD.settingsBody,"hud_Overview"..code.."Inc","+",458,y,45,28))
+        addOverview(button(HUD.settingsBody,"hud_Overview"..code.."Apply","OK",511,y,72,28))
     end
     overviewSize("Width","Ширина панели (px)",276)
     overviewSize("Height","Высота строки (px)",318)
     overviewSize("Gap","Промежуток (px)",360)
     overviewSize("Count","Строк на странице",402)
     overviewSize("Gradient", "Градиент HP (%)", 489)
-    HUD.widgets.overviewArmor=addOverview(button(HUD.settingsBody,"hud_OverviewArmor","",17,527,278,30))
-    HUD.widgets.partyArmorButton=button(raidContent,"hud_PartyArmor","",17,321,551,27)
+    HUD.widgets.overviewArmor=addOverview(button(HUD.settingsBody,"hud_OverviewArmor","",17,527,566,30))
+    HUD.widgets.partyArmorButton=button(raidContent,"hud_PartyArmor","",14,205,267,32)
     overviewSize("ClassIcon", "Размер значка цели (px)",565)
     overviewSize("ArmorIcon", "Размер иконки брони (px)",604)
     addOverview(label(HUD.settingsBody,"hud_OverviewArmorNameLabel","Эффекты брони:",19,653,145,26))
@@ -8757,28 +9108,29 @@ local function createSettingsUI()
     overviewTune("overviewBuffSize","OverviewBuffSize",17)
     overviewTune("overviewBuffGap","OverviewBuffGap",208)
     overviewTune("overviewCdGap","OverviewCdGap",399)
-    -- Layout workbench: a dedicated global tab. The same live widgets used by
-    -- party/overview are resized on +/-; no duplicate preview renderer.
-    HUD.widgets.layoutControls={}
-    HUD.widgets.layoutPresetButtons={}
+    -- Show just the two parent panels when navigating, not every child.
     HUD.widgets.layoutValues={}
-    local function addLayout(widget)
-        HUD.widgets.layoutControls[#HUD.widgets.layoutControls+1]=widget
-        return widget
+    HUD.widgets.layoutPanels={}
+    for n,title in ipairs({"Рейд","Цели"}) do
+        local group=panel(HUD.settingsBody,"hud_LayoutGroup"..n,17,82+(n-1)*273,566,258,theme.surface)
+        local box=panel(group,"hud_LayoutControls"..n,0,0,566,258,{r=0,g=0,b=0,a=0})
+        section(group,"Layout"..n,title,12,78)
+        local disabled=label(group,"hud_LayoutDisabled"..n,"Модуль выключен. Включите его в меню слева.",14,47,536,24)
+        HUD.widgets.layoutPanels[n]={group=group,box=box,disabled=disabled}
+        local lock=button(box,n==1 and "hud_LayoutLock" or "hud_LayoutTargetLock","",14,48,538,32)
+        if n==1 then HUD.widgets.layoutLock=lock else HUD.widgets.layoutTargetLock=lock end
+        for row=1,4 do
+            local key=HUD.layoutEditorKeys[(n-1)*4+row]
+            local y=92+(row-1)*40
+            label(box,"hud_LayoutCaption"..key,HUD.layoutEditor[key].caption,14,y+3,316,24)
+            HUD.widgets.layoutValues[key]=label(box,"hud_LayoutLabel"..key,"",418,y+3,74,24)
+            button(box,"hud_Layout"..key.."Dec","-",338,y,54,30)
+            button(box,"hud_Layout"..key.."Inc","+",498,y,54,30)
+        end
     end
-    HUD.widgets.layoutLock=addLayout(button(HUD.settingsBody,"hud_LayoutLock","",17,143,566,33))
-    addLayout(label(HUD.settingsBody,"hud_LayoutGuide",
-        "Открой ПРОСМОТР сверху. Меняй размеры +/- — рамки обновятся сразу.\n"
-        .."Открой замок для перемещения окон мышью.",
-        19,188,558,62))
-    for i,key in ipairs(HUD.layoutEditorKeys) do
-        local y=260+(i-1)*44
-        local item=HUD.layoutEditor[key]
-        HUD.widgets.layoutValues[key]=addLayout(label(HUD.settingsBody,
-            "hud_LayoutLabel"..key,"",18,y+4,394,26))
-        addLayout(button(HUD.settingsBody,"hud_Layout"..key.."Dec","-",439,y,60,29))
-        addLayout(button(HUD.settingsBody,"hud_Layout"..key.."Inc","+",511,y,60,29))
-    end
+    HUD.widgets.layoutGuide=panel(HUD.settingsBody,"hud_LayoutGuide",22,631,553,58,{r=0,g=0,b=0,a=0})
+    label(HUD.widgets.layoutGuide,"hud_LayoutGuideDemo","Включите «Просмотр», чтобы увидеть пример отряда.",0,2,553,24)
+    label(HUD.widgets.layoutGuide,"hud_LayoutGuideDrag","Откройте замок и потяните панель за заголовок.",0,28,553,24)
     local body=HUD.settingsBody
     local colors=HUD.settingsColors
     HUD.widgets.targetFilterControls={}
@@ -8795,7 +9147,7 @@ local function createSettingsUI()
     HUD.widgets.encyclopedia=e
     e.root=panel(body,"hud_EncyRoot",13,83,574,719,colors.sidebar)
     e.list=panel(e.root,"hud_EncyList",0,0,574,671,colors.sidebar)
-    button(e.list,"hud_EncyOpenAdd","+ Новая запись",7,10,99,31)
+    e.addButton=button(e.list,"hud_EncyOpenAdd","+ Запись",7,10,99,31)
     e.search=make(e.list,"EdtShare","hud_EncySearchInput",7,51,473,29)
     e.search:SetText(ws(""))
     e.clear=button(e.list,"hud_EncyClear","Сброс",486,51,81,29)
@@ -8840,6 +9192,7 @@ local function createSettingsUI()
         local check=blueCheck(line,"hud_AssignmentPick"..i,"",6,7,24)
         local icon=make(line,"TM_Icon","hud_AssignmentIcon"..i,39,7,23,23)
         picker.rows[i]={line=line,check=check,label=label(line,"hud_AssignmentName"..i,"",73,8,430,24),icon=icon}
+        HUD.checkLabel(check,line,30,1,488,35)
     end
     picker.empty=label(card,"hud_AssignmentEmpty","Нет подходящих записей. Добавьте их в списке способностей.",16,129,520,32)
     button(card,"hud_AssignmentPrev","<",16,559,44,31)
@@ -8904,24 +9257,11 @@ end
 refreshDragPermission=function()
     local unlocked=(settings.dragUnlocked==true)
     local settingsOpen=HUD.settingsFrame~=nil and HUD.settingsFrame:IsVisibleEx()
-    local allowed=unlocked or settingsOpen
+    local allowed=unlocked
     if HUD.settingsHeader then DnD.Enable(HUD.settingsHeader,settingsOpen==true) end
-    if HUD.dragLock then HUD.dragLock:Show(false) end
     if HUD.launch then HUD.launch:Show(true) end
-    for _,lock in ipairs({
-        {HUD.groupMiniLock,HUD.groupLockPieces,unlocked},
-        {HUD.overviewLock,HUD.overviewLockPieces,settings.overviewDragUnlocked},
-    }) do
-        local button,pieces,open=lock[1],lock[2],lock[3]
-        if button then
-            button:SetVariant(open and 1 or 0)
-            if pieces and pieces[3] then
-                pos(pieces[1],open and 11 or 7,open and 1 or 3,12,2)
-                pos(pieces[2],open and 11 or 6,open and 2 or 4,3,8)
-                pos(pieces[3],open and 20 or 16,open and 2 or 4,3,8)
-            end
-        end
-    end
+    if HUD.groupMiniLock then HUD.variant(HUD.groupMiniLock,unlocked) end
+    if HUD.overviewLock then HUD.variant(HUD.overviewLock,settings.overviewDragUnlocked) end
     for _,surface in ipairs(HUD.overviewGripSurfaces or {}) do
         DnD.Enable(surface,settings.overviewDragUnlocked)
     end
@@ -9021,6 +9361,8 @@ end
 local function onButton(p)
     local name=p and p.sender
     if type(name)~="string" or name=="" then name=p and p.widget and p.widget:GetName() or "" end
+    if p and p.widget and not p.widget:IsVisibleEx() then return end
+    name=name:match("^hud_CheckHit_(hud_.+)$") or name
     if HUD.page=="Items" and name:match("^hud_ItemOverlay") then
         if name=="hud_ItemOverlayToggle" then settings.itemOverlayEnabled=not settings.itemOverlayEnabled
         else
@@ -9029,6 +9371,7 @@ local function onButton(p)
             settings.itemOverlayHidden[key]=not settings.itemOverlayHidden[key]
         end
         saveCfg()
+        HUD.itemsDirty=true
         HUD.refreshItemOverlays()
         renderSettings()
         return
@@ -9201,7 +9544,7 @@ local function onButton(p)
         if module=="pets" then HUD.checkPetTarget()
         elseif module=="party" then
             HUD.groupFrame:Show(settings.showGroup)
-            if settings.showGroup then drawRoster() end
+            if settings.showGroup then drawRoster() else HUD.syncPersonalEvents() end
         elseif module=="overview" or module=="dr" then
             HUD.targetModeMenuOpen=false
             renderEnemyRoster()
@@ -9210,9 +9553,12 @@ local function onButton(p)
         elseif module=="notices" then
             HUD.noticeQueue={};HUD.noticeSeen={}
             HUD.syncNoticeUnits()
+        elseif module=="sounds" then
+            HUD.syncNoticeUnits()
         elseif module=="screen" then
             HUD.drawScreenBuffs()
         end
+        if module=="party" or module=="overview" then HUD.syncCooldownCombatEvents() end
         renderSettings()
         return
     end
@@ -9466,6 +9812,7 @@ local function onButton(p)
                 HUD.soundStatus="Сохранено"
             else HUD.soundStatus="Введи название способности или эффекта." end
         end
+        if name=="hud_SoundSave" or name:match("^hud_SoundRemove") then HUD.syncNoticeUnits() end
         HUD.renderSounds()
         return
     end
@@ -9697,13 +10044,6 @@ local function onButton(p)
         renderSettings()
         return
     end
-    if name=="hud_RaidEnable" then
-        settings.showGroup=not settings.showGroup
-        saveCfg()
-        if HUD.groupFrame then HUD.groupFrame:Show(settings.showGroup);drawRoster() end
-        renderSettings()
-        return
-    end
     if tostring(name):match("^hud_Mark") then
         if onMarkButton(name) then return end
     end
@@ -9819,11 +10159,6 @@ local function onButton(p)
         HUD.overviewPage=(HUD.overviewPage or 1)+1
         renderEnemyRoster();return
     end
-    if name=="hud_OverviewShow" then
-        settings.showEnemyRoster=not settings.showEnemyRoster
-        HUD.targetModeMenuOpen=false
-        saveCfg();renderEnemyRoster();renderSettings();return
-    end
     if name=="hud_OverviewClassBuffApply" then
         local value=clean(HUD.widgets.overviewClassBuffInput:GetText())
         local buffName=HUD.Encyclopedia.PlainName(value)
@@ -9931,15 +10266,18 @@ local function onButton(p)
         end
         return
     end
-    if name=="hud_OverviewLock" then
+    if name=="hud_OverviewLock" or name=="hud_LayoutTargetLock" then
+        if not settings.showEnemyRoster then return end
         settings.overviewDragUnlocked=not settings.overviewDragUnlocked
-        saveCfg()
-        refreshDragPermission()
+        saveCfg();refreshDragPermission()
+        if HUD.page=="Layout" then renderSettings() end
         return
     end
-    if name=="hud_ToggleDragLock" or name=="hud_GroupMiniLock"  then
+    if name=="hud_LayoutLock" or name=="hud_GroupMiniLock" then
+        if not settings.showGroup then return end
         settings.dragUnlocked=not settings.dragUnlocked
-        saveCfg();refreshDragPermission();drawRoster();renderEnemyRoster()
+        saveCfg();refreshDragPermission();drawRoster()
+        if HUD.page=="Layout" then renderSettings() end
         return
     end
     if name=="hud_Launch" then
@@ -9964,16 +10302,14 @@ local function onButton(p)
         if HUD.resetLayoutPreset() then
             saveCfg();reflowAll();drawRoster();renderEnemyRoster();renderSettings()
         end
-    elseif name=="hud_LayoutLock" then
-        settings.dragUnlocked=not settings.dragUnlocked
-        saveCfg();refreshDragPermission();drawRoster();renderSettings()
     elseif tostring(name):match("^hud_Layout[A-Za-z]+Dec$") or
         tostring(name):match("^hud_Layout[A-Za-z]+Inc$") then
         local key=tostring(name):match("^hud_Layout([A-Za-z]+)Dec$") or
             tostring(name):match("^hud_Layout([A-Za-z]+)Inc$")
         local direction=tostring(name):sub(-3)=="Inc" and "Inc" or "Dec"
         local spec=key and HUD.layoutEditor[key]
-        if spec then
+        if spec and HUD.page=="Layout" and ((key:match("^Party") and settings.showGroup) or
+            (key:match("^Overview") and settings.showEnemyRoster)) then
             local delta=(direction=="Inc" and 1 or -1)*spec.step
             settings[spec.setting]=clampNum(settings[spec.setting]+delta,spec.low,spec.high,DEFAULT[spec.setting])
             saveCfg();reflowAll();drawRoster();renderEnemyRoster();renderSettings()
@@ -10218,6 +10554,9 @@ local function safeUI(fn,section)
     return function(params)
         local ok,err=pcall(fn,params)
         if not ok then
+            if section=="timer" or section=="flash_timer" or section=="units" then
+                HUD.worldList,HUD.inWorldBatch=nil,false
+            end
             local source=section
             if section=="click" then
                 local sender=params and params.sender
@@ -10246,28 +10585,52 @@ local function safeUI(fn,section)
 end
 
 local function onCombatUnitChanged(event,onlyVital)
-    local id=event and (event.id or event.unitId or event.objectId)
+    local id=event and (event.objectId or event.unitId or event.id)
     if not id or inPreviewMode() then return end
-    local overview=false
-    if settings.showEnemyRoster and not settings.overviewCollapsed then
-        for _,visibleId in pairs(HUD.enemyRosterIDs or {}) do
-            if visibleId==id then
-                overview=true
-                break
-            end
+    local overview=HUD.overviewById and HUD.overviewById[id]
+    queueCombatRefresh(id,onlyVital,HUD.byId[id]~=nil,overview)
+end
+
+function HUD.highlightSelectedUnit()
+    if settings.screenEnabled then HUD.screenDirty=true end
+    if inPreviewMode() then return end
+    local selected=safeCall(avatar.GetTarget)
+    local function highlight(row,id,outline)
+        local on=id~=nil and id==selected
+        if row.selected~=on then
+            row.selected=on
+            if outline then HUD.widgetCache(outline).on=on end
+            for _,edge in pairs(outline or {}) do cosmeticShow(edge,on) end
         end
     end
-    queueCombatRefresh(id,onlyVital,HUD.byId[id]~=nil,overview)
+    for id,row in pairs(HUD.overviewById or {}) do highlight(row,id,row.targetOutline) end
+    if settings.showGroup then
+        for index,m in ipairs(HUD.roster) do
+            local row=HUD.rows[index]
+            if row and row.currentlyVisible then highlight(row,m.id,row.selectedOutline) end
+        end
+    end
 end
 
 local function onHealthChanged(event)
     onCombatUnitChanged(event,true)
 end
 
-local function onBuffChanged(event)
-    if settings.screenEnabled and next(settings.screenBuffRules) then
-        local id=event and (event.id or event.unitId or event.objectId)
-        if id then HUD.screenDirty=true end
+local function onBuffChanged(event,resetTimer)
+    local id=event and (event.objectId or event.unitId or event.id)
+    if id then
+        HUD.buffSnapshots[id]=nil
+        if event.buffId and resetTimer then
+            if HUD.buffTimerCache[id] then HUD.buffTimerCache[id][event.buffId]=nil end
+            -- Removal and a new cast with the same ID can fall in one 100 ms batch.
+            if HUD.screenSeen[id] and HUD.screenSeen[id][event.buffId] then
+                HUD.screenSeen[id][event.buffId]=nil
+                for _,cd in pairs(HUD.screenCooldowns) do
+                    if cd.owner==id and cd.buffId==event.buffId then cd.present=false end
+                end
+            end
+        end
+        if settings.screenEnabled and HUD.screenUnits and HUD.screenUnits[id] then HUD.screenDirty=true end
     end
     onCombatUnitChanged(event,false)
 end
@@ -10350,15 +10713,19 @@ local function init()
         local window=event and event.widget
         if settings.itemOverlayEnabled and window and HUD.itemOverlayWindows
             and window:IsValid() and HUD.itemOverlayWindows[window:GetInstanceId()] then
+            HUD.itemsDirty=true
             HUD.updateItemOverlays()
         end
     end,"item_overlay"),"EVENT_WIDGET_SHOW_CHANGED")
     local refreshInspectedItems=safeUI(function()
-        if settings.itemOverlayEnabled then HUD.updateItemOverlays() end
+        if not settings.itemOverlayEnabled then return end
+        HUD.itemsDirty=true
+        if not HUD.fastTimerRunning then HUD.updateItemOverlays() end
     end,"item_overlay")
     for _,event in ipairs({"EVENT_INSPECT_STARTED","EVENT_INSPECT_FINISHED","EVENT_UNIT_EQUIPMENT_CHANGED",
         "EVENT_EQUIPMENT_ACTIVE_PRESET_CHANGED","EVENT_DEPOSITE_BOX_CHANGED","EVENT_AUCTION_SEARCH_RESULT",
-        "EVENT_AUCTION_UPDATE_RESULT","EVENT_ITEMS_EXCHANGE_OFFER_ITEMS_CHANGED"}) do
+        "EVENT_AUCTION_UPDATE_RESULT","EVENT_ITEMS_EXCHANGE_OFFER_ITEMS_CHANGED",
+        "EVENT_INVENTORY_CHANGED","EVENT_INVENTORY_OVERFLOW_CHANGED","EVENT_CONTAINER_CHANGED"}) do
         common.RegisterEventHandler(refreshInspectedItems,event)
     end
     if settings.itemOverlayEnabled then HUD.refreshItemOverlays() end
@@ -10367,30 +10734,64 @@ local function init()
     common.RegisterEventHandler(safeUI(onHealthChanged,"health"),"EVENT_OBJECT_HEALTH_CHANGED")
     for _,eventName in ipairs({"EVENT_OBJECT_BUFF_ADDED","EVENT_OBJECT_BUFF_REMOVED",
         "EVENT_OBJECT_BUFF_CHANGED"}) do
-        common.RegisterEventHandler(safeUI(onBuffChanged,"effect"),eventName)
+        local resetTimer=eventName~="EVENT_OBJECT_BUFF_CHANGED"
+        common.RegisterEventHandler(safeUI(function(e) onBuffChanged(e,resetTimer) end,"effect"),eventName)
         local removed=eventName=="EVENT_OBJECT_BUFF_REMOVED"
         common.RegisterEventHandler(safeUI(function(e) HUD.noticeEvent(e,removed) end,"notice"),eventName)
     end
     for _,e in ipairs({ "EVENT_GROUP_APPEARED", "EVENT_GROUP_DISAPPEARED",
         "EVENT_GROUP_MEMBER_ADDED", "EVENT_GROUP_MEMBER_REMOVED", "EVENT_GROUP_MEMBER_CHANGED",
         "EVENT_RAID_APPEARED", "EVENT_RAID_DISAPPEARED", "EVENT_RAID_CHANGED",
-        "EVENT_RAID_MEMBER_ADDED", "EVENT_RAID_MEMBER_REMOVED", "EVENT_RAID_MEMBER_CHANGED",
-        "EVENT_UNITS_CHANGED" }) do
+        "EVENT_RAID_MEMBER_ADDED", "EVENT_RAID_MEMBER_REMOVED", "EVENT_RAID_MEMBER_CHANGED" }) do
         common.RegisterEventHandler(safeUI(drawRoster,"roster"),e)
     end
     common.RegisterEventHandler(safeUI(function()
         HUD.noticeQueue={};HUD.noticeSeen={}
+        HUD.buffSnapshots={};HUD.buffVisited={};HUD.buffOrder={};HUD.buffTimerCache={}
+        HUD.diminishingTrack={};HUD.screenSeen={}
+        HUD.worldList,HUD.inWorldBatch=nil,false
+        HUD.worldDirty=true
+        HUD.itemsDirty=settings.itemOverlayEnabled
+        HUD.spellWatch=nil
         HUD.drawNotices()
         HUD.syncNoticeUnits()
     end,"notice_map"),"EVENT_AVATAR_MAP_CHANGED")
-    common.RegisterEventHandler(safeUI(HUD.syncNoticeUnits,"notice_units"),"EVENT_UNITS_CHANGED")
     HUD.syncNoticeUnits()
-    common.RegisterEventHandler(safeUI(renderEnemyRoster,"enemy_roster"),"EVENT_UNITS_CHANGED")
+    -- This event may fire every frame. Snapshot the unit list once per batch.
+    local rosterRefresh=safeUI(drawRoster,"roster")
+    local targetsRefresh=safeUI(renderEnemyRoster,"enemy_roster")
+    local markRefresh=safeUI(refreshTargetMark,"mark_unit_list")
+    local noticeRefresh=safeUI(HUD.syncNoticeUnits,"notice_units")
+    local combatRefresh=safeUI(HUD.syncCooldownCombatEvents,"cooldown_combat_subscriptions")
+    local screensRefresh=safeUI(HUD.drawScreenBuffs,"screen_buffs")
+    HUD.refreshWorld=function()
+        HUD.worldDirty=false
+        HUD.worldList,HUD.inWorldBatch=nil,true
+        if not inPreviewMode() then
+            rosterRefresh()
+            if settings.showEnemyRoster then targetsRefresh() end
+        end
+        if settings.showTargetMark then markRefresh() end
+        if settings.noticeEnabled or HUD.soundWorld then noticeRefresh() end
+        combatRefresh()
+        if settings.screenEnabled and next(settings.screenBuffRules) then screensRefresh() end
+        HUD.worldList,HUD.inWorldBatch=nil,false
+    end
+    common.RegisterEventHandler(safeUI(function(e)
+        if e and e.despawned then
+            for _,id in pairs(e.despawned) do
+                HUD.buffSnapshots[id],HUD.buffVisited[id],HUD.buffOrder[id],HUD.buffTimerCache[id]=nil,nil,nil,nil
+                HUD.screenSeen[id]=nil
+                HUD.diminishingTrack[id]=nil
+                dirtyParty[id],HUD.dirtyOverview[id]=nil,nil
+            end
+        end
+        if HUD.fastTimerRunning then HUD.worldDirty=true else HUD.refreshWorld() end
+    end,"units"),"EVENT_UNITS_CHANGED")
     common.RegisterEventHandler(safeUI(HUD.checkPetTarget,"pet_target"),"EVENT_AVATAR_TARGET_CHANGED")
     HUD.checkPetTarget()
     common.RegisterEventHandler(safeUI(onTargetMarkChanged,"world_mark"),"EVENT_AVATAR_TARGET_CHANGED")
-    common.RegisterEventHandler(safeUI(renderEnemyRoster,"target_overview"),"EVENT_AVATAR_TARGET_CHANGED")
-    common.RegisterEventHandler(safeUI(drawRoster,"target_raid"),"EVENT_AVATAR_TARGET_CHANGED")
+    common.RegisterEventHandler(safeUI(HUD.highlightSelectedUnit,"target_highlight"),"EVENT_AVATAR_TARGET_CHANGED")
     common.RegisterEventHandler(safeUI(onTargetMarkAttachFailed,"mark_attach"),"EVENT_CANNOT_ATTACH_WIDGET_3D")
     -- The selected player may enter the loaded 3D scene after target selection.
     common.RegisterEventHandler(safeUI(function(event)
@@ -10406,7 +10807,6 @@ local function init()
         saveCfg()
         renderSettings()
     end,"manual_marks_command"),"EVENT_UNKNOWN_SLASH_COMMAND")
-    common.RegisterEventHandler(safeUI(refreshTargetMark,"mark_unit_list"),"EVENT_UNITS_CHANGED")
     common.RegisterEventHandler(safeUI(function(e)
         if settings.autoAcceptEnabled and HUD.sectionEnabled("Queue") and (settings.autoAcceptTypes.Roles or settings.autoAcceptTypes.Match or settings.autoAcceptTypes.RaidRegistration) then HUD.answerQueue(e) end
     end,"accept_question"),"EVENT_QUESTION_ADDED")
@@ -10467,7 +10867,6 @@ local function init()
     common.RegisterEventHandler(safeUI(healCast,"heal"),HUD.modernCombatEvents and "EVENT_UNIT_HEAL_RECEIVED" or "EVENT_HEALING_RECEIVED")
     if HUD.modernCombatEvents then
         local refresh=safeUI(HUD.syncCooldownCombatEvents,"cooldown_combat_subscriptions")
-        common.RegisterEventHandler(refresh,"EVENT_UNITS_CHANGED")
         refresh()
     end
     local okPanels,errPanels=pcall(createUI)

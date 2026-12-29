@@ -11,7 +11,7 @@
 	<disableLODControl>false</disableLODControl>
 	<alphaTex>true</alphaTex>
 	<binaryFileSize>288</binaryFileSize>
-	<binaryFile href="mage.(UITexture).bin" />
+	<binaryFile href="Mage.(UITexture).bin" />
 	<binaryFileSize2>0</binaryFileSize2>
 	<binaryFile2 href="" />
 	<sourceFile href="mage.tga" />

@@ -50,6 +50,12 @@
 		<Item href="T/TitleC.(WidgetTextView).xdb#xpointer(/WidgetTextView)"/>
 		<Item href="T/TxtSecC.(WidgetTextView).xdb#xpointer(/WidgetTextView)"/>
 		<Item href="T/WndBgNC.(WidgetPanel).xdb#xpointer(/WidgetPanel)"/>
+		<Item href="T/HoshiGear.(WidgetButton).xdb#xpointer(/WidgetButton)"/>
+		<Item href="T/HoshiLock.(WidgetButton).xdb#xpointer(/WidgetButton)"/>
+		<Item href="T/HoshiFold.(WidgetButton).xdb#xpointer(/WidgetButton)"/>
+		<Item href="T/HoshiMenu.(WidgetButton).xdb#xpointer(/WidgetButton)"/>
+		<Item href="T/HoshiClose.(WidgetButton).xdb#xpointer(/WidgetButton)"/>
+		<Item href="T/HoshiNav.(WidgetButton).xdb#xpointer(/WidgetButton)"/>
 	</Children>
 	<Placement>
 		<X><Align>WIDGET_ALIGN_LOW</Align><Pos>-9000</Pos><Size>1</Size></X>
